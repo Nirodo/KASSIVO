@@ -89,7 +89,7 @@ def test_create_account_validates(ledger_conn):
         dict(name=" ", kind="income"),
         dict(name="x" * 101, kind="income"),
         dict(name="beiträge", kind="income", group_id=ertrag),
-        dict(name="ohne kategorie", kind="income"),
+        dict(name="nicht verbucht", kind="income"),  # Zeile der Reports (#83)
         dict(name="A", kind="x"),
         dict(name="A", kind="expense", group_id=ertrag),
         dict(name="A", kind="income", group_id=999),
