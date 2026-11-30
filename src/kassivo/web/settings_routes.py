@@ -49,7 +49,11 @@ async def fees_submit(
             errors["check_start"] = E_MONTH
             return _page(request, conn, 422, errors, {"check_start": check_start}, form)
         # Start und Neuverteilung in einem Commit; Entscheidungen (manual) bleiben
-        n, outside = set_check_start_redistribute(conn, month)
+        try:
+            n, outside = set_check_start_redistribute(conn, month)
+        except ValueError as exc:  # vor dem Neustart (#67)
+            errors["check_start"] = str(exc)
+            return _page(request, conn, 422, errors, {"check_start": check_start}, form)
         url = (with_note("/settings/fees", "reproposed_outside", n, o=outside) if outside
                else with_note("/settings/fees", "reproposed", n))
         return RedirectResponse(url, status_code=303)

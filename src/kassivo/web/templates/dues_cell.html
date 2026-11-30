@@ -7,6 +7,7 @@
   <dt>Status</dt><dd>{{ {"PAID": "Bezahlt", "PARTIAL": "Teilweise", "OPEN": "Offen", "OVERDUE": "Überfällig", "NONE": "kein Beitrag fällig"}[ms.status] }}</dd>
   <dt>Bezahlt (bestätigt)</dt><dd>{{ ms.paid | eur }}</dd>
   <dt>Erwartet</dt><dd>{{ ms.expected | eur }}</dd>
+  {% if carried %}<dt>Vor dem Neustart bezahlt</dt><dd>{{ carried | eur }} (Zahlung vor dem Neustart, nicht mehr als Umsatz vorhanden)</dd>{% endif %}
 </dl>
 {% for p in payments %}
 <section class="payment" aria-labelledby="pay-{{ p.tx_id }}">

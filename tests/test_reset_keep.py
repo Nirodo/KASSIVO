@@ -42,6 +42,7 @@ def _fill(path):
     c.execute("insert into posting_rule(account_id, field, contains) values(?, 'purpose', 'Halle')",
               (halle,))
     periods.ensure_period(c, "2025-06-01")
+    periods.ensure_period(c, "2026-01-01")
     c.execute("insert into import_batch(filename, imported_at, new_count) "
               "values('auszug.xml', '2026-03-02T10:00:00', 1)")
     c.execute('insert into "transaction"(account_id, booking_date, amount_cents, dedupe_key, '
@@ -53,6 +54,8 @@ def _fill(path):
               "values(1, ?, '2026-03', 1700, 'confirmed', 'manual')", (erika,))
     c.execute("update period set status = 'closed', closed_at = '2026-01-10T00:00:00' "
               "where name = 'Jahr 2025'")
+    c.execute("insert into dues_carryover(member_id, month, cents) values(?, '2027-02', 500)",
+              (erika,))
     c.commit()
     set_setting(c, "update_check", "1")
     set_setting(c, dues.CHECK_START_KEY, "2026-01")
@@ -115,11 +118,11 @@ def test_fixture_fills_every_table(target):
 
 def test_keeps_master_data_and_drops_movement(target):
     before = {t: _rows(target, t) for t in restore.KEEP_TABLES}
-    safety = _keep(target)
+    safety = _keep(target, "2026-01").safety  # Perioden ab 2026 bleiben offen
     assert safety in _backups(target)
     assert _count(target.parent / "backups" / safety, "transaction") == 1
     for table in restore.KEEP_TABLES:
-        if table in ("period", "settings"):
+        if table == "settings":
             continue
         assert _rows(target, table) == before[table], table  # gleiche IDs, keine Dubletten
     for table in restore.DROP_TABLES:
@@ -127,11 +130,8 @@ def test_keeps_master_data_and_drops_movement(target):
     c = connect(target)
     try:
         assert schema_version(c) == dbmod.SCHEMA_VERSION
-        assert [tuple(r) for r in c.execute(
-            "select id, name, start_date, end_date, status, closed_at from period order by id")] \
-            == [(r[0], r[1], r[2], r[3], "open", None) for r in before["period"]]
         assert get_setting(c, "update_check") == "1"
-        assert get_setting(c, dues.CHECK_START_KEY) == "2027-01"
+        assert get_setting(c, dues.CHECK_START_KEY) == "2026-01"
         old_settings = {k: v for k, v in before["settings"]}
         assert get_setting(c, periods.ACTIVE_KEY) == old_settings[periods.ACTIVE_KEY]
         assert c.execute("pragma integrity_check").fetchone()[0] == "ok"
@@ -341,7 +341,7 @@ def test_keep_mode_roundtrip(web):
     r = _post(client, mode="buchungen", check_start="2027-01")
     assert r.status_code == 303
     (name,) = _backups(target)
-    assert r.headers["location"] == f"/settings/reset?done=1&mode=buchungen&safety={name}"
+    assert r.headers["location"] == f"/settings/reset?done=1&mode=buchungen&carried=1&safety={name}"
     t = client.get(r.headers["location"]).text
     assert "Buchungen wurden gelöscht" in t and name in t
     assert _count(target, "member") == 2
@@ -368,3 +368,259 @@ def test_all_mode_still_deletes_everything(web):
     assert r.status_code == 303
     assert "mode=" not in r.headers["location"]
     assert _count(target, "member") == 0
+
+
+# --- Fixrunde: Vorauszahlungen (I-1), Perioden (I-2), Kleinigkeiten ---
+
+from kassivo import ingest, reports  # noqa: E402
+from tests.helpers import IBAN, make_camt  # noqa: E402
+
+PAYER = "XX00FAKE0000000077"
+TODAY = date(2027, 2, 15)
+
+
+def _statement(tmp_path):
+    f = tmp_path / "auszug.xml"
+    f.write_bytes(make_camt(IBAN, 0, [
+        {"amount": 5100, "name": "Erika Vorab", "cp_iban": PAYER, "purpose": "Beitrag Q1 2027",
+         "booking_date": "2026-12-20", "ref": "V1"},
+        {"amount": 1700, "name": "Erika Vorab", "cp_iban": PAYER, "purpose": "Beitrag April",
+         "booking_date": "2027-01-05", "ref": "V2"},
+    ], "2027-01-05"))
+    return f
+
+
+@pytest.fixture
+def prepaid(tmp_path):
+    """Erika zahlt am 20.12.2026 Januar bis März 2027 voraus, Max teilweise den Januar.
+
+    Verteilungen von Hand gesetzt (unabhängig von der Verteilregel)."""
+    p = tmp_path / "data" / "kassivo.db"
+    c = connect(p)
+    for day in ("2026-01-01", "2027-01-01"):
+        periods.ensure_period(c, day)
+    c.commit()
+    erika = create_member(c, "Erika Vorab", "Aktiv", date(2026, 11, 1))
+    max_ = create_member(c, "Max Teil", "Aktiv", date(2026, 11, 1))
+    c.execute("insert into member_iban(iban, member_id) values(?, ?)", (PAYER, erika))
+    c.commit()
+    set_setting(c, dues.CHECK_START_KEY, "2026-12")
+    f = _statement(tmp_path)
+    ingest.import_and_assign(c, f)
+    dec, jan = (r[0] for r in c.execute('select id from "transaction" order by booking_date'))
+    c.execute("delete from allocation")
+    rows = [(dec, erika, "2027-01", 1700), (dec, erika, "2027-02", 1700),
+            (dec, erika, "2027-03", 1700), (dec, max_, "2027-01", 850),
+            (jan, erika, "2027-04", 1700)]
+    c.executemany("insert into allocation(tx_id, member_id, month, cents, status, source)"
+                  " values(?,?,?,?,'confirmed','manual')", rows)
+    c.execute("insert into allocation(tx_id, member_id, month, cents, status, source)"
+              " values(?, ?, '2027-05', 100, 'proposed', 'auto')", (dec, max_))
+    c.commit()
+    c.close()
+    return p, f, erika, max_
+
+
+def _status(path, member, month):
+    c = connect(path)
+    try:
+        return dues.month_status(c, member, month, TODAY)
+    finally:
+        c.close()
+
+
+def test_prepaid_months_stay_paid(prepaid):
+    p, _, erika, max_ = prepaid
+    staging, backups = _dirs(p)
+    result = restore.reset_keep_master(p, staging, backups, "2027-01")
+    assert result.carried == 4  # Erika 01-03, Max 01
+    for month in ("2027-01", "2027-02", "2027-03"):
+        st = _status(p, erika, month)
+        assert (st.status, st.paid) == ("PAID", 1700)
+    st = _status(p, max_, "2027-01")
+    assert (st.status, st.paid, st.expected) == ("OVERDUE", 850, 1700)
+    assert _status(p, erika, "2027-04").paid == 0  # Umsatz ab Neustart: nicht übernommen
+    assert _status(p, max_, "2027-05").paid == 0  # Vorschlag: nicht übernommen
+    c = connect(p)
+    try:
+        rows = {(r[0], r[1]): r[2] for r in c.execute(
+            "select member_id, month, cents from dues_carryover")}
+        assert rows == {(erika, "2027-01"): 1700, (erika, "2027-02"): 1700,
+                        (erika, "2027-03"): 1700, (max_, "2027-01"): 850}
+        grid = {r["member_id"]: r["months"] for r in dues.dues_grid(c, 2027, TODAY)}
+        assert grid[erika][1].status == "PAID" and grid[max_][0].paid == 850
+        assert dues.carried_cents(c, erika, "2027-02") == 1700
+    finally:
+        c.close()
+
+
+def test_reimport_after_restart_counts_nothing_twice(prepaid):
+    p, f, erika, max_ = prepaid
+    staging, backups = _dirs(p)
+    restore.reset_keep_master(p, staging, backups, "2027-01")
+    c = connect(p)
+    try:
+        bank = ledger.bank_ledger_account(c, 1)
+        ledger.set_opening(c, bank, 5100, "2027-01-01")
+        c.commit()
+        ingest.import_and_assign(c, f)
+        ingest.import_and_assign(c, f)  # derselbe Auszug noch einmal: nichts Neues
+        assert c.execute('select count(*) from "transaction"').fetchone()[0] == 2
+        dec = c.execute('select id from "transaction" where booking_date = ?',
+                        ("2026-12-20",)).fetchone()[0]
+        assert ledger.valid_posting_id(c, dec) is None  # Periode 2026 abgeschlossen
+        assert c.execute("select count(*) from allocation where tx_id = ?", (dec,)
+                         ).fetchone()[0] == 0
+        for month in ("2027-01", "2027-02", "2027-03", "2027-04"):
+            st = dues.month_status(c, erika, month, TODAY)
+            assert (st.status, st.paid) == ("PAID", 1700), month
+        (item,) = [i for i in ledger.money_accounts(c, "2027-12-31") if i["id"] == bank]
+        assert item["booked_cents"] == 5100 + 1700  # Eröffnung + Januar-Umsatz
+        assert item["unbooked"] == 1 and item["diff_cents"] == 5100  # Dezember sichtbar
+        # Einnahmenbericht ohne übernommene Monate
+        summary = reports.year_summary(c, 2027)
+        assert summary["income_cents"] == 1700
+        assert [m["paid_cents"] for m in summary["by_member"]] == [1700]
+    finally:
+        c.close()
+
+
+def test_second_restart_keeps_and_adds_without_doubling(prepaid):
+    p, f, erika, max_ = prepaid
+    staging, backups = _dirs(p)
+    restore.reset_keep_master(p, staging, backups, "2027-01")
+    c = connect(p)
+    ingest.import_and_assign(c, f)
+    c.close()
+    result = restore.reset_keep_master(p, staging, backups, "2027-02")
+    c = connect(p)
+    try:
+        rows = {(r[0], r[1]): r[2] for r in c.execute(
+            "select member_id, month, cents from dues_carryover")}
+        # Januar liegt vor dem neuen Start; April kommt aus dem Januar-Umsatz dazu
+        assert rows == {(erika, "2027-02"): 1700, (erika, "2027-03"): 1700,
+                        (erika, "2027-04"): 1700}
+        assert result.carried == 3
+    finally:
+        c.close()
+
+
+def test_check_start_not_before_restart(prepaid):
+    p, _, erika, _ = prepaid
+    staging, backups = _dirs(p)
+    restore.reset_keep_master(p, staging, backups, "2027-01")
+    c = connect(p)
+    try:
+        with pytest.raises(ValueError, match="Neustart"):
+            dues.set_check_start_redistribute(c, "2026-12")
+        with pytest.raises(ValueError, match="Neustart"):
+            dues.set_check_start(c, "2026-06")
+        assert get_setting(c, dues.CHECK_START_KEY) == "2027-01"
+        dues.set_check_start_redistribute(c, "2027-02")  # später geht
+        assert dues.month_status(c, erika, "2027-01", TODAY).status == "NONE"
+        assert dues.month_status(c, erika, "2027-02", TODAY).paid == 1700
+    finally:
+        c.close()
+
+
+def test_settings_page_rejects_check_start_before_restart(prepaid):
+    p, _, _, _ = prepaid
+    staging, backups = _dirs(p)
+    restore.reset_keep_master(p, staging, backups, "2027-01")
+    client = make_client(p)
+    r = client.post("/settings/fees", data={"form": "check_start", "check_start": "2026-10"})
+    assert r.status_code == 422 and "Neustart" in r.text
+
+
+def test_cell_page_shows_paid_before_restart(prepaid):
+    p, _, erika, _ = prepaid
+    staging, backups = _dirs(p)
+    restore.reset_keep_master(p, staging, backups, "2027-01")
+    t = make_client(p).get(f"/dues/{erika}/2027-02").text
+    assert "Vor dem Neustart bezahlt" in t and "17,00" in t
+
+
+# --- Perioden (I-2) ---
+
+def _periods(path):
+    c = connect(path)
+    try:
+        rows = periods.list_periods(c)
+        return ({r["name"]: r["status"] for r in rows}, get_setting(c, periods.ACTIVE_KEY),
+                {r["id"]: r["name"] for r in rows})
+    finally:
+        c.close()
+
+
+def test_periods_before_start_closed_and_start_period_created(tmp_path):
+    p = tmp_path / "data" / "kassivo.db"
+    c = connect(p)
+    for day in ("2025-01-01", "2026-01-01"):
+        periods.ensure_period(c, day)
+    c.execute("delete from period where name = 'Jahr 2027'")
+    pid = c.execute("select id from period where name = 'Jahr 2026'").fetchone()[0]
+    c.commit()
+    set_setting(c, periods.ACTIVE_KEY, str(pid))
+    c.close()
+    restore.reset_keep_master(p, *_dirs(p), "2027-01")
+    status, active, names = _periods(p)
+    assert status["Jahr 2025"] == status["Jahr 2026"] == "closed"
+    assert status["Jahr 2027"] == "open"  # angelegt
+    assert names[int(active)] == "Jahr 2027"
+
+
+def test_start_mid_year_keeps_period_open(tmp_path):
+    p = tmp_path / "data" / "kassivo.db"
+    c = connect(p)
+    for day in ("2025-01-01", "2026-01-01"):
+        periods.ensure_period(c, day)
+    c.commit()
+    c.close()
+    restore.reset_keep_master(p, *_dirs(p), "2026-07")
+    status, _, _ = _periods(p)
+    assert status["Jahr 2025"] == "closed" and status["Jahr 2026"] == "open"
+
+
+def test_wal_database_refused(target):
+    c = sqlite3.connect(target)
+    c.execute("pragma journal_mode = wal")
+    c.close()
+    with pytest.raises(RestoreError) as e:
+        _keep(target)
+    assert str(e.value) == restore.E_WAL
+    assert _backups(target) == []
+
+
+def test_old_schema_message_names_current_db(tmp_path):
+    p = tmp_path / "alt.db"
+    connect(p, migrations={2: dbmod.MIGRATIONS[2]}).close()
+    with pytest.raises(RestoreError) as e:
+        restore.reset_keep_master(p, tmp_path / "restore", tmp_path / "backups", "2027-01")
+    assert "Sicherung" not in str(e.value)
+
+
+def test_choice_kept_after_error_only(web):
+    _, client = web
+    r = _post(client, mode="buchungen", check_start="")
+    assert r.status_code == 422
+    (radio,) = re.findall(r'<input[^>]*value="buchungen"[^>]*>', r.text)
+    assert "checked" in radio
+    assert not re.search(r'<input[^>]*value="alles"[^>]*checked', r.text)
+    fresh = client.get("/settings/reset").text
+    assert "checked" not in "".join(re.findall(r'<input[^>]*type="radio"[^>]*>', fresh))
+
+
+def test_page_explains_hand_decisions_and_prepaid(web):
+    _, client = web
+    t = client.get("/settings/reset").text
+    assert "von hand" in t.lower()
+    assert "Vorauszahlungen" in t
+
+
+def test_success_names_carried_months(prepaid):
+    p, _, _, _ = prepaid
+    client = make_client(p)
+    r = _post(client, mode="buchungen", check_start="2027-01")
+    assert r.status_code == 303 and "carried=4" in r.headers["location"]
+    t = client.get(r.headers["location"]).text
+    assert "4 Mitgliedsmonate" in t

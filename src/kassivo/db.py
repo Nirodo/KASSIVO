@@ -663,9 +663,27 @@ def _migrate_to_4(conn: sqlite3.Connection) -> None:
 _migrate_to_4.fk_off = True
 
 
+def _migrate_to_5(conn: sqlite3.Connection) -> None:
+    """Schema 5 (#67): dues_carryover, vor einem Neustart bezahlte Beitragsmonate.
+
+    Beim Neu anfangen mit Stammdaten verschwinden die Umsätze und ihre Verteilungen. Was
+    ein Umsatz vor dem Neustart für Monate ab dem Neustart bezahlt hat (Vorauszahlung),
+    steht hier je Mitglied und Monat. Zählt nur bei der Beitragsprüfung als bezahlt, nie
+    bei Geldbeständen, Buchungen oder Berichten (das Geld steckt im Eröffnungsbestand).
+    Verworfen: ein JSON-Eintrag in settings (ohne Fremdschlüssel und Betragsprüfung)."""
+    conn.execute(
+        "create table dues_carryover("
+        " member_id integer not null references member(id),"
+        " month text not null check(month glob '[0-9][0-9][0-9][0-9]-[01][0-9]'"
+        "  and substr(month, 6, 2) between '01' and '12'),"
+        " cents integer not null"
+        "  check(typeof(cents) = 'integer' and cents between 1 and 100000000000),"
+        " primary key(member_id, month))")
+
+
 BASELINE_VERSION = 1
-SCHEMA_VERSION = 4
-MIGRATIONS: dict = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4}
+SCHEMA_VERSION = 5
+MIGRATIONS: dict = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5}
 
 
 class DatabaseOpenError(RuntimeError):

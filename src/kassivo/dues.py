@@ -54,6 +54,11 @@ from kassivo.members import expected_cents, list_members
 from kassivo.months import add_months, month_end, month_range
 
 CHECK_START_KEY = "check_start"
+# Monat des letzten Neustarts mit Stammdaten (#67). Der Prüfungsstart darf nicht davor
+# liegen: Umsätze vor dem Neustart (erneut importiert) würden sonst neben den
+# übernommenen Monaten (dues_carryover) ein zweites Mal verteilt.
+RESTART_KEY = "restart_month"
+CARRY_TX = 0  # Schlüssel der übernommenen Monate in _Member.paid (Umsatz-IDs sind >= 1)
 MAX_MONTHS_AHEAD = 36
 _MONTH_RE = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 
@@ -88,10 +93,24 @@ def check_start_is_set(conn) -> bool:
     return bool(get_setting(conn, CHECK_START_KEY))
 
 
+def _check_after_restart(conn, month: str) -> None:
+    restart = get_setting(conn, RESTART_KEY)
+    if restart and month < restart:
+        raise ValueError(f"Der Prüfungsstart kann nicht vor dem Neustart ({restart}) liegen.")
+
+
 def set_check_start(conn, month: str) -> None:
     if not _valid_month(month):
         raise ValueError("Prüfungsstart muss im Format JJJJ-MM sein")
+    _check_after_restart(conn, month)
     set_setting(conn, CHECK_START_KEY, month)
+
+
+def carried_cents(conn, member_id: int, month: str) -> int:
+    """Vor dem Neustart bezahlt (dues_carryover), 0 wenn nichts übernommen wurde."""
+    row = conn.execute("select cents from dues_carryover where member_id=? and month=?",
+                       (member_id, month)).fetchone()
+    return row[0] if row else 0
 
 
 def _confirmed_paid(conn, member_id: int, month: str, exclude_tx: int | None = None) -> int:
@@ -101,7 +120,7 @@ def _confirmed_paid(conn, member_id: int, month: str, exclude_tx: int | None = N
         " and (? is null or tx_id<>?)",
         (member_id, month, exclude_tx, exclude_tx),
     ).fetchone()
-    return row[0]
+    return row[0] + carried_cents(conn, member_id, month)
 
 
 def month_status(conn, member_id: int, month: str, today: date) -> MonthStatus:
@@ -185,7 +204,7 @@ class _Member:
 
     Gilt nur, solange niemand außerhalb von _Ctx bestätigte Zeilen schreibt oder
     löscht. Bezahlt: Monat -> {Buchung: Cent}, aus allocation.member_id wie
-    _confirmed_paid.
+    _confirmed_paid; vor dem Neustart Bezahltes (dues_carryover) unter CARRY_TX.
     """
 
     def __init__(self, conn, member_id: int):
@@ -199,6 +218,9 @@ class _Member:
                               " where member_id=? and status='confirmed'", (member_id,)):
             by_tx = self.paid.setdefault(r["month"], {})
             by_tx[r["tx_id"]] = by_tx.get(r["tx_id"], 0) + r["cents"]
+        for r in conn.execute("select month, cents from dues_carryover where member_id=?",
+                              (member_id,)):
+            self.paid.setdefault(r["month"], {})[CARRY_TX] = r["cents"]
 
     @classmethod
     def preloaded(cls, row, types, fees) -> "_Member":
@@ -543,6 +565,7 @@ def set_check_start_redistribute(conn, month: str) -> tuple[int, int]:
     """Prüfungsstart speichern und alles Abgeleitete neu verteilen, in einem Commit."""
     if not _valid_month(month):
         raise ValueError("Prüfungsstart muss im Format JJJJ-MM sein")
+    _check_after_restart(conn, month)
     try:
         conn.execute("insert into settings(key, value) values(?,?)"
                      " on conflict(key) do update set value=excluded.value",
@@ -971,6 +994,10 @@ def dues_grid(conn, year: int, today: date) -> list[dict]:
             "select member_id, month, sum(cents) as cents from allocation"
             " where status='confirmed' and month >= ? and month <= ?"
             " group by member_id, month", (months[0], months[-1]))}
+    for r in conn.execute("select member_id, month, cents from dues_carryover"
+                          " where month >= ? and month <= ?", (months[0], months[-1])):
+        key = (r["member_id"], r["month"])
+        paid[key] = paid.get(key, 0) + r["cents"]
     out = []
     for m in members:
         calc = _Member.preloaded(m, types.get(m["id"], []), fees)

@@ -67,6 +67,7 @@ async def dues_cell(request: Request, member_id: int, month: str,
     return render(request, "dues_cell.html", member=member, month=month,
                   ms=month_status(conn, member_id, month, today),
                   payments=dues.cell_payments(conn, member_id, month),
+                  carried=dues.carried_cents(conn, member_id, month),
                   here_q=quote(here, safe=""), year=month[:4])
 
 

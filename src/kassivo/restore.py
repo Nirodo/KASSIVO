@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kassivo import __version__, backup, db, dues, ledger
+from kassivo import __version__, backup, db, dues, ledger, periods
 
 FORMAT = "kassivo-backup"
 FORMAT_VERSION = 1
@@ -71,7 +71,8 @@ _DATE_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})", re.ASCII)
 # Geldspalten: (Tabelle, Spalte, NULL erlaubt). Beträge sind immer ganze Cent.
 MONEY_COLUMNS = (("transaction", "amount_cents", False), ("allocation", "cents", False),
                  ("fee_rate", "cents", False), ("posting_row", "cents", False),
-                 ("posting_rule", "min_cents", True), ("posting_rule", "max_cents", True))
+                 ("posting_rule", "min_cents", True), ("posting_rule", "max_cents", True),
+                 ("dues_carryover", "cents", False))
 
 E_ZIP = "Die Datei ist keine gültige KASSIVO-Sicherung (beschädigtes oder fremdes ZIP-Archiv)."
 E_ENTRIES = ("Die Sicherung enthält unerwartete Einträge. Erwartet werden genau "
@@ -687,23 +688,39 @@ def reset(db_path: Path, staging: Path, backup_dir: Path, timeout: float = 5.0) 
 # KEEP_TABLES in Einfügereihenfolge (Fremdschlüssel: Eltern zuerst).
 KEEP_TABLES = ("account", "membership_type", "fee_rate", "member", "member_type_history",
                "member_iban", "account_group", "ledger_account", "cost_center", "period",
-               "posting_rule", "settings")
+               "posting_rule", "dues_carryover", "settings")
 DROP_TABLES = ("import_batch", "transaction", "allocation", "posting", "posting_row")
+# Übernahme nur teilweise: übernommene Monate vor dem neuen Start zählen nicht mehr
+_KEEP_WHERE = {"dues_carryover": "month >= ?"}
 _MONTH_RE = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])", re.ASCII)
 
 E_START = ("Bitte angeben, ab welchem Monat Beiträge zählen (Format JJJJ-MM). "
            "Es wurde nichts gelöscht.")
 E_KEEP = "Die Stammdaten konnten nicht übernommen werden. Es wurde nichts gelöscht."
+E_OLD = ("Die aktuelle Datenbank hat nicht das Datenformat dieser KASSIVO-Version. "
+         "Es wurde nichts gelöscht.")
+E_WAL = ("Die aktuelle Datenbank nutzt nicht das von KASSIVO angelegte Journal "
+         "(WAL-Modus, vermutlich durch ein anderes Programm). Es wurde nichts gelöscht.")
 E_CHANGED = ("Die Datenbank wurde währenddessen von einem anderen Programm oder einer zweiten "
              "KASSIVO-Instanz geändert. Es wurde nichts gelöscht. Bitte erneut versuchen.")
 
 
+@dataclass
+class KeepResult:
+    safety: str | None    # Dateiname der Sicherheitskopie in backups/
+    carried: int          # Mitgliedsmonate in dues_carryover (vor dem Neustart bezahlt)
+
+
 def _change_counter(path: Path) -> bytes:
-    """Änderungszähler im Dateikopf (Byte 24 bis 27); jede Schreibtransaktion erhöht ihn
-    (Rollback-Journal, nie WAL: _ensure_no_journal lehnt -wal ab)."""
+    """Änderungszähler im Dateikopf (Byte 24 bis 27); jede Schreibtransaktion erhöht ihn.
+
+    Gilt nur mit Rollback-Journal (Byte 18 und 19 gleich 1). Im WAL-Modus bliebe er stehen,
+    deshalb wird dann abgebrochen."""
     with open(path, "rb") as f:
-        f.seek(24)
-        return f.read(4)
+        head = f.read(28)
+    if len(head) < 28 or head[18:20] != b"\x01\x01":
+        raise RestoreError(E_WAL)
+    return head[24:28]
 
 
 def _empty_schema(part: Path) -> None:
@@ -728,21 +745,53 @@ def _empty_schema(part: Path) -> None:
         c.close()
 
 
+def _set(dst, key: str, value: str) -> None:
+    dst.execute("insert into settings(key, value) values(?, ?)"
+                " on conflict(key) do update set value = excluded.value", (key, value))
+
+
+def _periods_for_start(dst, check_start: str) -> None:
+    """Perioden vor dem Start abschließen, die übrigen öffnen (ohne Buchungen sind sie leer),
+    eine Periode für den Starttag sicherstellen und als aktive Periode wählen, wenn die
+    bisherige fehlt oder abgeschlossen ist.
+
+    Warum abschließen: Ein erneut importierter Auszug mit Umsätzen vor dem Start würde sonst
+    verbucht und zusätzlich zum Eröffnungsbestand gezählt. So bleiben solche Umsätze
+    "nicht verbucht", und der Unterschied zum Kontostand ist sichtbar."""
+    first = f"{check_start}-01"
+    now = datetime.now().replace(microsecond=0).isoformat()
+    dst.execute("update period set status = 'open', closed_at = null where end_date >= ?",
+                (first,))
+    dst.execute("update period set status = 'closed', closed_at = coalesce(closed_at, ?)"
+                " where end_date < ?", (now, first))
+    start_id = periods.ensure_period(dst, first)
+    active = db.get_setting(dst, periods.ACTIVE_KEY)
+    row = (dst.execute("select status from period where id = ?", (int(active),)).fetchone()
+           if active is not None and active.isdigit() else None)
+    if row is None or row["status"] != "open":
+        _set(dst, periods.ACTIVE_KEY, str(start_id))
+
+
 def _copy_master(db_path: Path, part: Path, check_start: str, timeout: float) -> bytes:
     """Stammdaten lesend aus db_path nach part übernehmen; gibt den Änderungszähler zurück.
 
     Die Lesesperre bleibt über das ganze Kopieren gehalten: niemand schreibt dazwischen, und
     der Zähler gehört genau zu den gelesenen Daten. Die Schutztrigger in part sind dabei
-    aktiv (Prüfung der Einfügungen), Fremdschlüssel ebenso."""
+    aktiv (Prüfung der Einfügungen), Fremdschlüssel ebenso.
+
+    Vorauszahlungen: bestätigte Verteilungen auf Monate ab check_start aus Umsätzen vor
+    check_start kommen nach dues_carryover (zu schon übernommenen Monaten addiert). Umsätze
+    ab check_start nicht: ein erneuter Import verteilt sie wieder."""
     src = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True,
                           timeout=timeout)
     try:
         src.execute("begin")
         src.execute("select count(*) from sqlite_master").fetchall()  # Lesesperre
         if db.schema_version(src) != db.current_schema_version(db.MIGRATIONS):
-            raise RestoreError(E_SCHEMA)
+            raise RestoreError(E_OLD)
         stamp = _change_counter(db_path)
         dst = sqlite3.connect(str(part))
+        dst.row_factory = sqlite3.Row  # periods und db.get_setting lesen Spalten per Name
         try:
             dst.execute("pragma foreign_keys = ON")
             dst.execute("pragma recursive_triggers = ON")
@@ -755,17 +804,28 @@ def _copy_master(db_path: Path, part: Path, check_start: str, timeout: float) ->
                 names = [r[1] for r in dst.execute(f'pragma table_info("{table}")')]
                 cols = ", ".join(f'"{n}"' for n in names)
                 marks = ", ".join("?" * len(names))
-                rows = src.execute(f'select {cols} from "{table}" order by rowid').fetchall()
+                where = _KEEP_WHERE.get(table)
+                rows = src.execute(f'select {cols} from "{table}"'
+                                   + (f" where {where}" if where else "") + " order by rowid",
+                                   (check_start,) if where else ()).fetchall()
                 dst.executemany(f'insert into "{table}"({cols}) values({marks})', rows)
                 n = dst.execute(f'select count(*) from "{table}"').fetchone()[0]
                 if n != len(rows):
                     raise RestoreError(E_KEEP)
-            # ohne Buchungen ist jede Periode leer: wieder offen
-            dst.execute("update period set status = 'open', closed_at = null")
+            prepaid = src.execute(
+                'select a.member_id, a.month, sum(a.cents) from allocation a'
+                ' join "transaction" t on t.id = a.tx_id'
+                " where a.status = 'confirmed' and a.month >= ?"
+                " and substr(t.booking_date, 1, 7) < ?"
+                " group by a.member_id, a.month having sum(a.cents) > 0",
+                (check_start, check_start)).fetchall()
+            dst.executemany("insert into dues_carryover(member_id, month, cents) values(?,?,?)"
+                            " on conflict(member_id, month)"
+                            " do update set cents = cents + excluded.cents", prepaid)
+            _periods_for_start(dst, check_start)
             # Beiträge vor dem Neustart gelten nicht als offen (Prüfungsstart, #67)
-            dst.execute("insert into settings(key, value) values(?, ?)"
-                        " on conflict(key) do update set value = excluded.value",
-                        (dues.CHECK_START_KEY, check_start))
+            _set(dst, dues.CHECK_START_KEY, check_start)
+            _set(dst, dues.RESTART_KEY, check_start)
             if dst.execute("pragma foreign_key_check").fetchall():
                 raise RestoreError(E_KEEP)
             dst.commit()
@@ -777,10 +837,12 @@ def _copy_master(db_path: Path, part: Path, check_start: str, timeout: float) ->
 
 
 def reset_keep_master(db_path: Path, staging: Path, backup_dir: Path, check_start: str,
-                      timeout: float = 5.0) -> str | None:
+                      timeout: float = 5.0) -> KeepResult:
     """Neu anfangen, Stammdaten behalten: Umsätze, Buchungen (auch Eröffnungsbestände),
     Verteilungen und Importe löschen; alles in KEEP_TABLES bleibt mit denselben IDs.
-    check_start (JJJJ-MM) wird Prüfungsstart, sonst wären alle früheren Beiträge offen.
+    check_start (JJJJ-MM) wird Prüfungsstart, sonst wären alle früheren Beiträge offen;
+    Perioden davor werden abgeschlossen, Vorauszahlungen für Monate ab check_start bleiben
+    als bezahlt (dues_carryover).
 
     Ablauf wie reset(): neue Datei im Bereitstellungsordner, streng prüfen, Sicherheitskopie,
     atomar austauschen. Hat jemand die alte Datenbank nach dem Lesen geändert, wird
@@ -794,6 +856,7 @@ def reset_keep_master(db_path: Path, staging: Path, backup_dir: Path, check_star
         raise RestoreError(E_START)
     db_path, staging = Path(db_path), Path(staging)
     _ensure_no_journal(db_path, timeout)
+    _change_counter(db_path)  # WAL-Modus vor jedem Öffnen ablehnen
     _, part, _ = _new_slot(staging)
     try:
         try:
@@ -805,12 +868,20 @@ def reset_keep_master(db_path: Path, staging: Path, backup_dir: Path, check_star
         except sqlite3.OperationalError as exc:
             text = str(exc).lower()
             raise RestoreError(E_BUSY if "locked" in text or "busy" in text else E_KEEP) from exc
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, periods.PeriodError) as exc:
             raise RestoreError(E_KEEP) from exc
-        verify(part)
+        try:
+            verify(part)
+        except RestoreError as exc:  # Meldungen von verify sprechen von einer Sicherung
+            raise RestoreError(E_KEEP) from exc
+        c = sqlite3.connect(str(part))
+        try:
+            carried = c.execute("select count(*) from dues_carryover").fetchone()[0]
+        finally:
+            c.close()
         safety = _replace(db_path, part, Path(backup_dir), timeout, stamp=stamp)
     except BaseException:
         _remove(part)
         raise
     clear_staging(staging)
-    return safety
+    return KeepResult(safety, carried)

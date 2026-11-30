@@ -9,11 +9,13 @@ Sicherheitskopie an; den Austausch übernimmt restore mit denselben Schutzmechan
 wie das Einspielen einer Sicherung.
 
 Doppeltes Absenden: Das Formular trägt ein zufälliges Kennzeichen. Nach dem Erfolg liegt
-dazu im Bereitstellungsordner ein Erledigt-Marker mit Wahl und Namen der Sicherheitskopie.
+dazu im Bereitstellungsordner ein Erledigt-Marker mit Wahl, Zahl der übernommenen
+Beitragsmonate und Namen der Sicherheitskopie.
 Kommt dasselbe Kennzeichen erneut, wird nichts mehr gelöscht und derselbe Name gemeldet.
 Verworfen: einfach erneut ausführen. Das zweite Absenden würde die schon leere Datenbank
 sichern und deren Namen melden; der Name der Kopie mit den echten Daten ginge verloren.
 """
+import re
 import secrets
 import stat
 import unicodedata
@@ -38,6 +40,7 @@ E_START = ("Bitte bei „Beiträge zählen ab“ einen Monat im Format JJJJ-MM a
            "Es wurde nichts gelöscht.")
 MODES = ("buchungen", "alles")
 MAX_MARKER = 64
+_CARRIED_RE = re.compile(r"[0-9]{1,9}", re.ASCII)
 # (Bezeichnung, Tabelle, bleibt bei "Nur Buchungen löschen")
 COUNTS = (("Mitglieder", "member", True), ("Mitgliedsarten", "membership_type", True),
           ("Bankkonten", "account", True), ("Konten", "ledger_account", True),
@@ -58,6 +61,7 @@ def _page(request, conn, status=200, error=None, values=None):
     done = request.query_params.get("done") == "1"
     return render(request, "settings_reset.html", status, error=error, done=done,
                   done_keep=done and request.query_params.get("mode") == "buchungen",
+                  carried=_carried(request.query_params.get("carried", "")) if done else None,
                   safety=_valid_name(request, request.query_params.get("safety", "")) if done
                   else None,
                   counts=_counts(conn), last_backup=backups[0]["stamp"] if backups
@@ -73,31 +77,38 @@ def _page_own_conn(request, status, error, values=None):
         conn.close()
 
 
+def _carried(text) -> int | None:
+    return int(text) if isinstance(text, str) and _CARRIED_RE.fullmatch(text) else None
+
+
 def _marker(request, token):
     return _staging(request) / f"{token}.done"
 
 
-def _already_done(request, token) -> tuple[bool, str | None, str | None]:
-    """(erledigt, Name der Sicherheitskopie, Wahl). Nur eigene, gültige Werte werden
-    übernommen. Inhalt des Markers: "Wahl Name" (Name leer ohne Sicherheitskopie)."""
+def _already_done(request, token) -> tuple[bool, str | None, str | None, int | None]:
+    """(erledigt, Name der Sicherheitskopie, Wahl, übernommene Monate). Nur eigene, gültige
+    Werte werden übernommen. Inhalt des Markers: "Wahl Monate Name" (Name leer ohne
+    Sicherheitskopie, Monate leer bei "alles")."""
     p = _marker(request, token)
     try:
         if not stat.S_ISREG(p.lstat().st_mode):
-            return False, None, None
+            return False, None, None, None
         with open(p, "rb") as f:
             raw = f.read(MAX_MARKER + 1)
     except OSError:
-        return False, None, None
+        return False, None, None, None
     try:
-        mode, _, name = raw.decode("ascii").partition(" ")
+        mode, carried, name = (raw.decode("ascii").split(" ") + ["", ""])[:3]
     except UnicodeDecodeError:
-        return True, None, None
+        return True, None, None, None
     return (True, name if NAME_RE.fullmatch(name) else None,
-            mode if mode in MODES else None)
+            mode if mode in MODES else None, _carried(carried))
 
 
-def _done_url(safety, mode=None):
-    return ("/settings/reset?done=1" + ("&mode=buchungen" if mode == "buchungen" else "")
+def _done_url(safety, mode=None, carried=None):
+    keep = mode == "buchungen"
+    return ("/settings/reset?done=1" + ("&mode=buchungen" if keep else "")
+            + (f"&carried={int(carried)}" if keep and carried is not None else "")
             + (f"&safety={safety}" if safety else ""))
 
 
@@ -123,18 +134,21 @@ async def reset_submit(request: Request, confirm: str = Form(""), token: str = F
         return _page_own_conn(request, 422, E_START, values)
     if unicodedata.normalize("NFC", confirm.strip()) != WORD:
         return _page_own_conn(request, 422, E_WORD, values)
-    done, previous, done_mode = _already_done(request, token)
+    done, previous, done_mode, done_carried = _already_done(request, token)
     if done:
-        return RedirectResponse(_done_url(previous, done_mode), status_code=303)
+        return RedirectResponse(_done_url(previous, done_mode, done_carried), status_code=303)
+    carried = None
     try:
         if mode == "buchungen":
-            safety = restore.reset_keep_master(path, _staging(request), backup_dir(path), start)
+            result = restore.reset_keep_master(path, _staging(request), backup_dir(path), start)
+            safety, carried = result.safety, result.carried
         else:
             safety = restore.reset(path, _staging(request), backup_dir(path))
     except (RestoreError, db.DatabaseOpenError) as exc:
         return _page_own_conn(request, 422, str(exc), values)
+    marker = f"{mode} {'' if carried is None else carried} {safety or ''}"
     try:
-        _marker(request, token).write_bytes(f"{mode} {safety or ''}".encode("ascii"))
+        _marker(request, token).write_bytes(marker.encode("ascii"))
     except OSError:
         pass  # nur für doppeltes Absenden; der Neuanfang selbst ist erledigt
-    return RedirectResponse(_done_url(safety, mode), status_code=303)
+    return RedirectResponse(_done_url(safety, mode, carried), status_code=303)
