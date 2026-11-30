@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kassivo import __version__, backup, db, ledger
+from kassivo import __version__, backup, db, dues, ledger
 
 FORMAT = "kassivo-backup"
 FORMAT_VERSION = 1
@@ -630,14 +630,19 @@ def restore(db_path: Path, token: str, staging: Path, backup_dir: Path,
     return Restored(safety, info["members"], info["transactions"])
 
 
-def _replace(db_path: Path, staged: Path, backup_dir: Path, timeout: float) -> str | None:
+def _replace(db_path: Path, staged: Path, backup_dir: Path, timeout: float,
+             stamp: bytes | None = None) -> str | None:
     """Journal ausschließen, Sicherheitskopie anlegen, atomar austauschen.
 
-    staged ist bereits streng geprüft. Gibt den Namen der Sicherheitskopie zurück."""
+    staged ist bereits streng geprüft. stamp: Änderungszähler der alten Datenbank beim
+    Lesen; weicht er nach der Sicherheitskopie ab, wird abgebrochen. Gibt den Namen der
+    Sicherheitskopie zurück."""
     _ensure_no_journal(db_path, timeout)
     safety = _safety_copy(db_path, backup_dir, timeout)
     if _sidecar_present(db_path):  # zwischen Kopie und Austausch geöffnet
         raise RestoreError(E_BUSY)
+    if stamp is not None and _change_counter(db_path) != stamp:
+        raise RestoreError(E_CHANGED)
     backup._fsync_file(staged)
     try:
         _swap(staged, db_path)
@@ -669,6 +674,141 @@ def reset(db_path: Path, staging: Path, backup_dir: Path, timeout: float = 5.0) 
             raise RestoreError(E_FRESH) from exc
         verify(part)
         safety = _replace(db_path, part, Path(backup_dir), timeout)
+    except BaseException:
+        _remove(part)
+        raise
+    clear_staging(staging)
+    return safety
+
+
+# --- Neu anfangen mit Stammdaten (#67) ---
+#
+# Jede Tabelle des Schemas steht in genau einer Liste (Test test_every_table_is_classified).
+# KEEP_TABLES in Einfügereihenfolge (Fremdschlüssel: Eltern zuerst).
+KEEP_TABLES = ("account", "membership_type", "fee_rate", "member", "member_type_history",
+               "member_iban", "account_group", "ledger_account", "cost_center", "period",
+               "posting_rule", "settings")
+DROP_TABLES = ("import_batch", "transaction", "allocation", "posting", "posting_row")
+_MONTH_RE = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])", re.ASCII)
+
+E_START = ("Bitte angeben, ab welchem Monat Beiträge zählen (Format JJJJ-MM). "
+           "Es wurde nichts gelöscht.")
+E_KEEP = "Die Stammdaten konnten nicht übernommen werden. Es wurde nichts gelöscht."
+E_CHANGED = ("Die Datenbank wurde währenddessen von einem anderen Programm oder einer zweiten "
+             "KASSIVO-Instanz geändert. Es wurde nichts gelöscht. Bitte erneut versuchen.")
+
+
+def _change_counter(path: Path) -> bytes:
+    """Änderungszähler im Dateikopf (Byte 24 bis 27); jede Schreibtransaktion erhöht ihn
+    (Rollback-Journal, nie WAL: _ensure_no_journal lehnt -wal ab)."""
+    with open(path, "rb") as f:
+        f.seek(24)
+        return f.read(4)
+
+
+def _empty_schema(part: Path) -> None:
+    """Leere Datenbank mit genau dem Aufbau der Referenz (Tabellen, Indizes, Trigger), ohne
+    die Startdaten. Die Startdaten der Referenz würden sonst mit den übernommenen
+    Stammdaten doppelt vorkommen oder deren IDs belegen."""
+    ref = db.connect(":memory:")
+    try:
+        version = db.schema_version(ref)
+        objects = ref.execute("select type, sql from sqlite_master where sql is not null"
+                              " order by rowid").fetchall()
+    finally:
+        ref.close()
+    order = {"table": 0, "index": 1, "trigger": 2}
+    c = sqlite3.connect(str(part))
+    try:
+        for kind, sql in sorted(objects, key=lambda o: order[o[0]]):
+            c.execute(sql)
+        c.execute(f"pragma user_version = {int(version)}")
+        c.commit()
+    finally:
+        c.close()
+
+
+def _copy_master(db_path: Path, part: Path, check_start: str, timeout: float) -> bytes:
+    """Stammdaten lesend aus db_path nach part übernehmen; gibt den Änderungszähler zurück.
+
+    Die Lesesperre bleibt über das ganze Kopieren gehalten: niemand schreibt dazwischen, und
+    der Zähler gehört genau zu den gelesenen Daten. Die Schutztrigger in part sind dabei
+    aktiv (Prüfung der Einfügungen), Fremdschlüssel ebenso."""
+    src = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True,
+                          timeout=timeout)
+    try:
+        src.execute("begin")
+        src.execute("select count(*) from sqlite_master").fetchall()  # Lesesperre
+        if db.schema_version(src) != db.current_schema_version(db.MIGRATIONS):
+            raise RestoreError(E_SCHEMA)
+        stamp = _change_counter(db_path)
+        dst = sqlite3.connect(str(part))
+        try:
+            dst.execute("pragma foreign_keys = ON")
+            dst.execute("pragma recursive_triggers = ON")
+            tables = {r[0] for r in dst.execute("select name from sqlite_master"
+                                                " where type = 'table'")}
+            if tables != set(KEEP_TABLES) | set(DROP_TABLES):
+                raise RestoreError(E_KEEP)
+            dst.execute("begin")
+            for table in KEEP_TABLES:
+                cols = ", ".join(f'"{r[1]}"' for r in dst.execute(f'pragma table_info("{table}")'))
+                rows = src.execute(f'select {cols} from "{table}" order by rowid').fetchall()
+                marks = ", ".join("?" * len(rows[0])) if rows else ""
+                if rows:
+                    dst.executemany(f'insert into "{table}"({cols}) values({marks})', rows)
+                n = dst.execute(f'select count(*) from "{table}"').fetchone()[0]
+                if n != len(rows):
+                    raise RestoreError(E_KEEP)
+            # ohne Buchungen ist jede Periode leer: wieder offen
+            dst.execute("update period set status = 'open', closed_at = null")
+            # Beiträge vor dem Neustart gelten nicht als offen (Prüfungsstart, #67)
+            dst.execute("insert into settings(key, value) values(?, ?)"
+                        " on conflict(key) do update set value = excluded.value",
+                        (dues.CHECK_START_KEY, check_start))
+            if dst.execute("pragma foreign_key_check").fetchall():
+                raise RestoreError(E_KEEP)
+            dst.commit()
+        finally:
+            dst.close()
+        return stamp
+    finally:
+        src.close()
+
+
+def reset_keep_master(db_path: Path, staging: Path, backup_dir: Path, check_start: str,
+                      timeout: float = 5.0) -> str | None:
+    """Neu anfangen, Stammdaten behalten: Umsätze, Buchungen (auch Eröffnungsbestände),
+    Verteilungen und Importe löschen; alles in KEEP_TABLES bleibt mit denselben IDs.
+    check_start (JJJJ-MM) wird Prüfungsstart, sonst wären alle früheren Beiträge offen.
+
+    Ablauf wie reset(): neue Datei im Bereitstellungsordner, streng prüfen, Sicherheitskopie,
+    atomar austauschen. Hat jemand die alte Datenbank nach dem Lesen geändert, wird
+    abgebrochen. Scheitert ein Schritt, bleibt die alte Datenbank unverändert.
+
+    Verworfen: Bewegungsdaten in der bestehenden Datei löschen. Das ginge nur mit
+    abgeschalteten Löschschutz-Triggern und ließe alte Daten in freien Seiten. Ebenso
+    verworfen: frische Datenbank mit Startdaten (db.connect) und Stammdaten dazu. Startplan,
+    Mitgliedsarten und Periode kämen doppelt oder belegten IDs."""
+    if not isinstance(check_start, str) or not _MONTH_RE.fullmatch(check_start):
+        raise RestoreError(E_START)
+    db_path, staging = Path(db_path), Path(staging)
+    _ensure_no_journal(db_path, timeout)
+    _, part, _ = _new_slot(staging)
+    try:
+        try:
+            _empty_schema(part)
+        except (db.DatabaseOpenError, sqlite3.Error, OSError) as exc:
+            raise RestoreError(E_FRESH) from exc
+        try:
+            stamp = _copy_master(db_path, part, check_start, timeout)
+        except sqlite3.OperationalError as exc:
+            text = str(exc).lower()
+            raise RestoreError(E_BUSY if "locked" in text or "busy" in text else E_KEEP) from exc
+        except sqlite3.Error as exc:
+            raise RestoreError(E_KEEP) from exc
+        verify(part)
+        safety = _replace(db_path, part, Path(backup_dir), timeout, stamp=stamp)
     except BaseException:
         _remove(part)
         raise

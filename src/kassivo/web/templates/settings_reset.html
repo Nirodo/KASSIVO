@@ -1,20 +1,24 @@
 {% extends "base.html" %}
-{% from "_macros.html" import help_link %}
+{% from "_macros.html" import help_link, month_field %}
 {% block title %}Datenbank löschen und neu anfangen{% endblock %}
 {% block content %}
 {{ help_link("backup") }}
-{% if done %}<p class="notice" role="status"><strong>Die Datenbank wurde gelöscht und neu angelegt.</strong>
+{% if done %}<p class="notice" role="status"><strong>{% if done_keep %}Die Buchungen wurden gelöscht, die Stammdaten sind geblieben.{% else %}Die Datenbank wurde gelöscht und neu angelegt.{% endif %}</strong>
 {% if safety %}Sicherheitskopie des bisherigen Stands: {{ safety }}. Zurückholen: unter <a href="/backup">Backup</a> in der Liste „Vorhandene Sicherungen“ bei dieser Datei „Wiederherstellen“ wählen.{% endif %}</p>{% endif %}
 {% if error %}<p class="alert" role="alert"><strong>Fehler:</strong> {{ error }}</p>{% endif %}
 <section>
   <h2>Gefahrenbereich</h2>
-  <p class="alert"><strong>Achtung:</strong> Alle Mitglieder, Buchungen, Zuordnungen, Kategorien, Beiträge und Einstellungen werden gelöscht. KASSIVO startet danach wie beim ersten Mal (Update-Prüfung wieder aus).</p>
+  <p class="alert"><strong>Achtung:</strong> Gelöschtes lässt sich nur über die Sicherheitskopie zurückholen.</p>
+  <ul>
+    <li><strong>Nur Buchungen löschen:</strong> Umsätze, Buchungen (auch Eröffnungsbestände), Verteilungen und Importe werden gelöscht. Es bleiben Mitglieder mit Mitgliedsart, Beiträgen und Verlauf, Bankkonten, Konten, Kontogruppen, Kostenstellen, gemerkte Absender, Buchungsregeln, Buchungsperioden (alle wieder offen) und Einstellungen. Geeignet für einen Neustart mit Eröffnungsbestand.</li>
+    <li><strong>Alles löschen:</strong> Auch alle Mitglieder, Konten und Einstellungen werden gelöscht. KASSIVO startet danach wie beim ersten Mal (Update-Prüfung wieder aus).</li>
+  </ul>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Das geht verloren</th><th>Anzahl</th></tr></thead>
+    <thead><tr><th>Daten</th><th>Anzahl</th><th>Nur Buchungen löschen</th><th>Alles löschen</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Mitglieder</th><td class="num">{{ current.members }}</td></tr>
-      <tr><th scope="row">Buchungen</th><td class="num">{{ current.transactions }}</td></tr>
+      {% for label, n, keep in counts %}<tr><th scope="row">{{ label }}</th><td class="num">{{ n }}</td><td>{{ "bleibt" if keep else "wird gelöscht" }}</td><td>wird gelöscht</td></tr>
+      {% endfor %}
     </tbody>
   </table>
   </div>
@@ -22,9 +26,17 @@
   <p>Vorher legt KASSIVO automatisch eine Sicherheitskopie im Ordner „backups“ an. Gelingt sie nicht, wird nichts gelöscht. Vorhandene Sicherungen im Ordner „backups“ bleiben erhalten und enthalten weiterhin Namen und IBANs. Löschen können Sie sie unter <a href="/backup">Backup</a> oder direkt im Ordner.</p>
   <form method="post" action="/settings/reset">
     <input type="hidden" name="token" value="{{ token }}">
+    <fieldset>
+      <legend>Was soll gelöscht werden? (Pflicht)</legend>
+      <p><input id="mode-buchungen" name="mode" type="radio" value="buchungen" required>
+      <label for="mode-buchungen">Nur Buchungen löschen (Stammdaten behalten)</label></p>
+      <p><input id="mode-alles" name="mode" type="radio" value="alles" required>
+      <label for="mode-alles">Alles löschen</label></p>
+    </fieldset>
+    {{ month_field("check_start", "Beiträge zählen ab", values, {}, required=false, hint="Nur bei „Nur Buchungen löschen“ (dann Pflicht), Format JJJJ-MM, z. B. 2027-01. Wird als Prüfungsstart gespeichert: Beiträge davor gelten nicht als offen. Die Mitgliederdaten (auch „Zahlt ab Monat“) bleiben unverändert.") }}
     <p><label for="confirm">Zur Bestätigung {{ word }} eintippen</label>
     <input id="confirm" name="confirm" type="text" autocomplete="off" required></p>
-    <button type="submit">Datenbank löschen und neu anfangen</button>
+    <button type="submit">Löschen und neu anfangen</button>
   </form>
 </section>
 {% endblock %}
