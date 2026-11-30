@@ -153,7 +153,7 @@ LABELS = {
                   "Prüfungsstart ist noch nicht festgelegt", "Gültig ab Monat"],
     "import": ["Datei (ZIP oder XML)", "Importieren", "Import abgeschlossen",
                "Unklare Buchungen ansehen", "XML CAMT V8, gebuchte Umsätze", "Duplikate",
-               "Automatisch kategorisiert", "Automatisch zugeordnet"],
+               "Automatisch verbucht", "Automatisch zugeordnet"],
     "zuordnung": ["Unklare automatisch zuordnen", "Absender merken", "Zuordnen",
                   "Mitglied zuordnen", "— keins —", "Verteilung aufheben",
                   "Ich bestätige, dass die Verteilung aufgehoben wird", "Offene Vorschläge",
