@@ -3,6 +3,7 @@
 {% block title %}Gemerkte Zuordnungen{% endblock %}
 {% block content %}
 {{ ui.help_link("zuordnung") }}
+<h2>Mitglied</h2>
 <p>Hier steht, welchem Mitglied KASSIVO die Zahlungen eines Absenders zuordnet. Gemerkt wird beim Zuordnen mit „Absender merken“; die letzte Entscheidung gilt. „Zahlt für mehrere“ heißt: KASSIVO ordnet Zahlungen dieses Absenders nie selbst zu.</p>
 <p>Ändern und Vergessen ordnet keine Zahlungen um. Es gilt für neue Zahlungen und für „Unklare automatisch zuordnen“. Nach dem Vergessen gilt wieder die IBAN aus den Mitgliedsdaten, falls eine eingetragen ist.</p>
 {% if rows %}
@@ -35,5 +36,45 @@
 </div>
 {% else %}
 <p>Noch nichts gemerkt. Ordnen Sie eine Zahlung mit „Absender merken“ einem Mitglied zu.</p>
+{% endif %}
+<h2>Konto und Kostenstelle</h2>
+<p>Hier steht, wohin KASSIVO Umsätze eines Absenders verbucht („Wofür?“), getrennt für Eingänge und Ausgänge. Gemerkt wird beim Verbuchen mit „Für diesen Absender merken“; die letzte Entscheidung gilt. Absender ohne IBAN erkennt KASSIVO am Namen. Gemerktes gilt vor den <a href="/categories">Regeln</a>.</p>
+<p>Ändern und Vergessen bucht nichts um. Es gilt für neue Umsätze beim Import und beim nächsten Verbuchen.</p>
+{% if bookings %}
+<div class="table-wrap">
+<table>
+  <caption>Gemerkte Konten</caption>
+  <thead><tr><th>Absender</th><th>Richtung</th><th>Konto und Kostenstelle</th><th>Vergessen</th></tr></thead>
+  <tbody>
+  {% for b in bookings %}
+  <tr>
+    <td>{{ b.who }}{% if b.key_kind == "name" %} <span class="hint">(Name, ohne IBAN)</span>{% endif %}</td>
+    <td>{{ b.direction_text }}</td>
+    <td><form method="post" action="/zuordnungen/konto/{{ b.id }}" class="inline">
+      <input type="hidden" name="check" value="{{ b.check }}">
+      <label class="visually-hidden" for="bk-acc-{{ b.id }}">Konto für {{ b.direction_text }} von {{ b.who }}</label>
+      <select id="bk-acc-{{ b.id }}" name="account_id">
+        {% if b.account_hidden %}<option value="{{ b.account_id }}" selected>{{ b.account_label }} (ausgeblendet, ruht)</option>{% endif %}
+        {% for a in accounts %}<option value="{{ a.id }}"{% if a.id == b.account_id %} selected{% endif %}>{{ a.name }}</option>{% endfor %}
+      </select>
+      <label class="visually-hidden" for="bk-cc-{{ b.id }}">Kostenstelle für {{ b.direction_text }} von {{ b.who }}</label>
+      <select id="bk-cc-{{ b.id }}" name="cc_id">
+        <option value="">keine Kostenstelle</option>
+        {% if b.cc_hidden %}<option value="{{ b.cost_center_id }}" selected>{{ b.cc_name }} (ausgeblendet)</option>{% endif %}
+        {% for c in ccs %}<option value="{{ c['id'] }}"{% if c['id'] == b.cost_center_id %} selected{% endif %}>{{ c["name"] }}</option>{% endfor %}
+      </select>
+      <button type="submit">Speichern</button>
+    </form></td>
+    <td><form method="post" action="/zuordnungen/konto/{{ b.id }}/forget" class="inline">
+      <input type="hidden" name="check" value="{{ b.check }}">
+      <button type="submit">Vergessen</button>
+    </form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p>Noch kein Konto gemerkt. Verbuchen Sie einen Umsatz mit „Für diesen Absender merken“.</p>
 {% endif %}
 {% endblock %}

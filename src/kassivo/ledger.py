@@ -19,7 +19,7 @@ KINDS = ("asset", "liability", "income", "expense")
 KIND_TEXT = {"asset": "Aktiv", "liability": "Passiv", "income": "Ertrag", "expense": "Aufwand"}
 SOURCES = ("migration", "import", "rule", "fee", "manual", "opening", "closing", "carryover")
 # bis Schritt 3 Anzeigename für Umsätze ohne Buchung; darf kein Konto heißen
-RESERVED_NAME = "Ohne Kategorie"
+RESERVED_NAME = "Nicht verbucht"  # Zeile der Reports für Ungebuchtes
 MAX_NAME = 100
 MAX_NUMBER = 99999
 
@@ -504,15 +504,40 @@ def _tx(conn, tx_id: int) -> sqlite3.Row:
     return row
 
 
+RESTART_KEY = "restart_month"  # wie dues.RESTART_KEY (Test); dues hier nicht importieren
+
+
+def lock_reason(conn, day: str) -> str | None:
+    """Warum ein Umsatz mit diesem Datum nicht verbucht werden darf, sonst None (#83).
+
+    Vor dem Neustart (#67): das Geld steckt im Eröffnungsbestand, auch wenn die Periode noch
+    offen ist (Neustart mitten im Jahr). Abgeschlossene Periode: gesperrt. Texte ohne
+    Personendaten; der Periodenname ist ein Begriff des Nutzers, kein Personendatum."""
+    day = _check_day(day)
+    row = conn.execute("select value from settings where key = ?", (RESTART_KEY,)).fetchone()
+    restart = row[0] if row else None
+    if restart and day[:7] < restart:
+        return (f"Der Umsatz liegt vor dem Neustart ({restart}). Sein Geld steckt schon im "
+                "Eröffnungsbestand; verbucht würde es doppelt zählen.")
+    period = periods.period_for(conn, day)
+    if period is not None and period["status"] != "open":
+        return (f"Der Umsatz liegt in der abgeschlossenen Buchungsperiode „{period['name']}“. "
+                "Abgeschlossene Perioden sind gesperrt.")
+    return None
+
+
 def book_tx(conn, tx_id: int, parts: list[Part], *, source: str) -> int:
     """Bucht einen Bankumsatz. Gleiche gültige Buchung: nichts schreiben. Sonst Storno der
-    gültigen Buchung und neu buchen."""
+    gültigen Buchung und neu buchen. Gesperrte Umsätze (lock_reason): LedgerError."""
     _check_source(source)
     if source == "opening":
         raise LedgerError("Unbekannte Herkunft der Buchung.")
     tx = _tx(conn, tx_id)
     if tx["amount_cents"] == 0:
         raise LedgerError("Umsätze über 0,00 € werden nicht gebucht.")
+    reason = lock_reason(conn, tx["booking_date"])
+    if reason is not None:
+        raise LedgerError(reason)
     if not parts:
         raise LedgerError("Es fehlt ein Gegenkonto.")
     if any(not _is_int(p.cents) or p.cents == 0 for p in parts):
@@ -532,14 +557,17 @@ def book_tx(conn, tx_id: int, parts: list[Part], *, source: str) -> int:
             return current  # schon genau so gebucht (auch auf inzwischen ausgeblendetem Konto)
         _check_rows(conn, rows)
         periods.ensure_period(conn, tx["booking_date"])
+        before = fee_cents(conn, tx_id)
         if current is not None:
             reverse(conn, current, source=source)
-        return post(conn, tx["booking_date"], rows, source=source, tx_id=tx_id)
+        pid = post(conn, tx["booking_date"], rows, source=source, tx_id=tx_id)
+        _fee_share_changed(conn, tx_id, before)
+        return pid
 
 
 def set_counter_account(conn, tx_id: int, account_id: int | None, *,
                         cost_center_id: int | None = None, source: str) -> int | None:
-    """Ein Gegenkonto für den ganzen Umsatz; None heißt "Ohne Kategorie" (stornieren)."""
+    """Ein Gegenkonto für den ganzen Umsatz; None heißt nicht verbucht (stornieren)."""
     if account_id is None:
         unbook_tx(conn, tx_id, source=source)
         return None
@@ -552,8 +580,31 @@ def unbook_tx(conn, tx_id: int, *, source: str) -> bool:
     current = valid_posting_id(conn, tx_id)
     if current is None:
         return False
-    reverse(conn, current, source=source)
+    with _atomic(conn):
+        before = fee_cents(conn, tx_id)
+        reverse(conn, current, source=source)
+        _fee_share_changed(conn, tx_id, before)
     return True
+
+
+def fee_cents(conn, tx_id: int) -> int:
+    """Beitragsfähiger Betrag eines Umsatzes (#83, I1): mit gültiger Buchung der Netto-Anteil
+    auf dem Konto mit Rolle fees (nie unter 0), ohne Buchung der ganze Betrag."""
+    row = conn.execute(f'select {FEE_CENTS} from "transaction" t where t.id = ?',
+                       (tx_id,)).fetchone()
+    return row[0] if row else 0
+
+
+def _fee_share_changed(conn, tx_id: int, before: int) -> None:
+    """Hat sich der Beitragsanteil geändert, folgen die Verteilungen (dues.fee_share_changed).
+    Import erst hier: dues importiert ledger."""
+    from kassivo import dues
+    try:
+        dues.fee_share_changed(conn, tx_id, before, fee_cents(conn, tx_id))
+    except LedgerError:
+        raise
+    except ValueError as e:  # deutsche Meldung ohne Personendaten; _atomic rollt zurück
+        raise LedgerError(str(e)) from None
 
 
 def book_fees_if_unbooked(conn, tx_id: int) -> bool:
@@ -562,8 +613,7 @@ def book_fees_if_unbooked(conn, tx_id: int) -> bool:
     tx = _tx(conn, tx_id)
     if tx["amount_cents"] <= 0 or valid_posting_id(conn, tx_id) is not None:
         return False
-    period = periods.period_for(conn, tx["booking_date"])
-    if period is not None and period["status"] != "open":
+    if lock_reason(conn, tx["booking_date"]) is not None:
         return False
     book_tx(conn, tx_id, [Part(fees_account_id(conn), tx["amount_cents"])], source="fee")
     return True
@@ -648,6 +698,13 @@ COUNTER = (f"(select case when count(distinct {_OTHER_SIDE}) = 1 then max({_OTHE
 ON_ACCOUNT = ("exists (select 1 from posting p_ join posting_row w_ on w_.posting_id = p_.id"
               f" where p_.tx_id = t.id and {_VALID_P}"
               " and ? in (w_.debit_account_id, w_.credit_account_id))")
+# Beitragsfähiger Betrag (#83, I1): Netto-Anteil der gültigen Buchung auf "Beiträge"
+FEE_CENTS = (f"(case when {BOOKED} then max(0, coalesce((select sum(case when"
+             " w_.credit_account_id = f_.id then w_.cents else -w_.cents end)"
+             " from posting p_ join posting_row w_ on w_.posting_id = p_.id"
+             " join ledger_account f_ on f_.role = 'fees'"
+             " and f_.id in (w_.debit_account_id, w_.credit_account_id)"
+             f" where p_.tx_id = t.id and {_VALID_P}), 0)) else t.amount_cents end)")
 ON_FEES = ("exists (select 1 from posting p_ join posting_row w_ on w_.posting_id = p_.id"
            " join ledger_account f_ on f_.role = 'fees'"
            " and f_.id in (w_.debit_account_id, w_.credit_account_id)"

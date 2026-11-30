@@ -10,7 +10,7 @@
   <dl>
     <dt>Datum</dt><dd>{{ tx["booking_date"] }}</dd>
     <dt>Gegenpartei</dt><dd>{{ tx["cp_name"] or "—" }}</dd>
-    <dt>Betrag</dt><dd>{{ tx["amount_cents"] | eur }}</dd>
+    <dt>Betrag</dt><dd>{{ tx["amount_cents"] | eur }}{% if fee != tx["amount_cents"] %} (davon als Beitrag verbucht: {{ fee | eur }}){% endif %}</dd>
     <dt>Mitglied</dt><dd>{{ member["name"] }}</dd>
   </dl>
 </section>
@@ -47,8 +47,8 @@
       </tbody>
     </table>
     </div>
-    <p>Summe der Zeilen: <strong>{{ total | eur }}</strong> von <strong>{{ tx["amount_cents"] | eur }}</strong>.
-      {% if diff == 0 %}Die Summe passt.{% else %}Differenz: <strong>{{ diff | eur }}</strong>. Die Summe muss dem Buchungsbetrag entsprechen.{% endif %}</p>
+    <p>Summe der Zeilen: <strong>{{ total | eur }}</strong> von <strong>{{ fee | eur }}</strong>.
+      {% if diff == 0 %}Die Summe passt.{% else %}Differenz: <strong>{{ diff | eur }}</strong>. Die Summe muss dem Buchungsbetrag entsprechen (bei Aufteilung: dem Anteil auf „Beiträge“).{% endif %}</p>
     <button type="submit">Verteilung bestätigen</button>
   </form>
 </section>

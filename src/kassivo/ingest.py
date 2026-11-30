@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kassivo import categories, dues, ledger, matching, periods
+from kassivo import categories, dues, ledger, matching, periods, remember
 from kassivo.camt import CamtError, ParsedStatement, parse_camt052
 from kassivo.iban import mask_iban  # bleibt als ingest.mask_iban importierbar
 
@@ -284,7 +284,9 @@ def import_and_assign(conn, path: Path, bank_label: str = "Sparkasse") -> Import
     derived_before = None if dues.check_start_is_set(conn) else dues.get_check_start(conn)
     with conn:  # commit bei Erfolg, rollback bei jedem Fehler
         result = _write(conn, path, statements, bank_label)
-        categorized = categories.apply_rules(conn, result.new_tx_ids)
+        # Gemerktes geht vor Regeln (#83); beides zählt als "automatisch verbucht"
+        categorized = remember.apply(conn, result.new_tx_ids, source="import")
+        categorized += categories.apply_rules(conn, result.new_tx_ids)
         assigned = matching.auto_assign(conn, result.new_tx_ids, commit=False)
         redistributed = (not dues.check_start_is_set(conn)
                          and dues.get_check_start(conn) != derived_before)

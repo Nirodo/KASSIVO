@@ -290,7 +290,7 @@ def test_import_zip_and_auto_assign(client, db):
     assert r.status_code == 200
     assert "Neu: 2" in r.text and "Duplikate: 0" in r.text
     assert "Automatisch zugeordnet: 1" in r.text
-    assert "Automatisch kategorisiert: " in r.text
+    assert "Automatisch verbucht: " in r.text
     assert db.execute('select count(*) from "transaction" where member_id is not null').fetchone()[0] == 1
     assert "geheim-name" not in r.text
     assert db.execute("select filename from import_batch").fetchone()[0] in ("upload.zip", "upload.xml")

@@ -103,7 +103,8 @@ def test_prev_next_links(client):
 
 KNOWN_PAGES = {"/", "/dues", "/members", "/members/new", "/transactions", "/unmatched",
                "/categories", "/forecast", "/reports", "/import", "/backup", "/settings/fees",
-               "/auto", "/settings/update", "/zuordnungen", "/settings/reset", "/accounts"}
+               "/auto", "/settings/update", "/zuordnungen", "/settings/reset", "/accounts",
+               "/cost-centers"}
 
 
 def test_no_dead_internal_links(client):

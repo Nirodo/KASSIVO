@@ -41,7 +41,7 @@ def test_unbooked_is_ohne_kategorie(conn):
     _tx(conn, "2026-03-05", 700)
     _tx(conn, "2026-03-06", -300)
     _tx(conn, "2026-03-07", 0)
-    assert _groups(conn) == {"Ohne Kategorie": (700, 300)}
+    assert _groups(conn) == {"Nicht verbucht": (700, 300)}
 
 
 def test_outgoing_on_income_account_is_expense_of_group(conn):
@@ -110,7 +110,7 @@ def test_report_equal_before_and_after_migration(tmp_path, monkeypatch):
     c.commit()
     # Auswertung nach Kategorien wie bis Schema 3 (direktes SQL, year_summary liest das Journal)
     before = {r[0]: (r[1], r[2]) for r in c.execute(
-        "select coalesce(c.name, 'Ohne Kategorie'),"
+        "select coalesce(c.name, 'Nicht verbucht'),"
         " coalesce(sum(case when t.amount_cents > 0 then t.amount_cents end), 0),"
         " coalesce(sum(case when t.amount_cents < 0 then -t.amount_cents end), 0)"
         ' from "transaction" t left join category c on c.id = t.category_id'
@@ -122,7 +122,7 @@ def test_report_equal_before_and_after_migration(tmp_path, monkeypatch):
     c.close()
     # Mitglied ohne Kategorie zählt laut Spec jetzt bei "Beiträge"
     before["Beiträge"] = (before["Beiträge"][0] + 1700, before["Beiträge"][1])
-    before["Ohne Kategorie"] = (600, 70)
+    before["Nicht verbucht"] = (600, 70)
     assert after.pop("Sonstige Einnahmen") == (800, 0)
     assert after.pop("Sonstige Ausgaben") == (0, 120)
     assert before.pop("Sonstiges") == (800, 120)
@@ -142,4 +142,4 @@ def test_year_9999_boundary(conn):
     """Jahresgrenze als inklusives Ende: kein Vergleich mit "10000-01-01"."""
     _tx(conn, "9999-12-31", 500, _acc(conn, 3100))
     _tx(conn, "9999-01-01", 200)
-    assert _groups(conn, 9999) == {"Spenden": (500, 0), "Ohne Kategorie": (200, 0)}
+    assert _groups(conn, 9999) == {"Spenden": (500, 0), "Nicht verbucht": (200, 0)}

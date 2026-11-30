@@ -181,8 +181,8 @@ def test_transactions_period_filter(client, db):
     assert "ZweckErster" in t and "ZweckLetzter" in t
     assert "ZweckVorher" not in t and "ZweckDanach" not in t
     assert "Vereinsjahr" in _text(t)
-    assert f'name="period" value="{pid}"' in t  # bleibt beim nächsten Filtern erhalten
-    # ohne Filter: laufendes Jahr wie bisher
+    assert f'<option value="{pid}" selected>' in t  # bleibt beim nächsten Filtern erhalten
+    # ohne Filter: aktive Periode (hier das laufende Jahr, #83)
     t = client.get("/transactions").text
     assert "ZweckErster" not in t and "ZweckVorher" not in t
     for bad in ("abc", "999", "0"):

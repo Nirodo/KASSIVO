@@ -122,6 +122,19 @@ _NOTES = {
     "changed_r": "Gemerkt: Dieser Absender gehört jetzt zum gewählten Mitglied (vorher zu"
                  " einem anderen). Zahlt er für mehrere Mitglieder, legen Sie das unter"
                  " „Gemerkte Zuordnungen“ fest. {n} weitere Zahlungen neu verteilt.",
+    "booked": "Verbucht.",
+    "booked_more": "Verbucht. {n} weitere neue Umsätze desselben Absenders wurden nach dem"
+                   " Gemerkten verbucht.",
+    "booked_member": "Verbucht. Nicht gemerkt: Der Absender gehört zu einem Mitglied. Bei"
+                     " Mitgliedern merkt KASSIVO nur „Beiträge“, damit spätere Beiträge"
+                     " richtig zählen.",
+    "booked_split": "Verbucht. Beim Aufteilen merkt KASSIVO kein Konto.",
+    "booked_same": "Unverändert gespeichert. Gemerktes bleibt, wie es ist.",
+    "all_booked": "Verbucht. In dieser Liste gibt es keine neuen Umsätze mehr.",
+    "unbooked": "Buchung aufgehoben (storniert). Der Umsatz ist wieder neu.",
+    "cc_saved": "Kostenstelle gespeichert.",
+    "cc_deleted": "Kostenstelle gelöscht.",
+    "booking_remembered_saved": "Gespeichert. Bereits verbuchte Umsätze bleiben, wie sie sind.",
     "cleaned": "Gelöschte Sicherungen: {n}.",
     "restored": "Sicherung eingespielt: {n} Mitglieder, {m} Buchungen.",
     "cleaned_partial": "Gelöschte Sicherungen: {n}. {m} konnten nicht gelöscht werden.",

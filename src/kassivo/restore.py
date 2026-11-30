@@ -689,8 +689,8 @@ def reset(db_path: Path, staging: Path, backup_dir: Path, timeout: float = 5.0) 
 # Jede Tabelle des Schemas steht in genau einer Liste (Test test_every_table_is_classified).
 # KEEP_TABLES in Einfügereihenfolge (Fremdschlüssel: Eltern zuerst).
 KEEP_TABLES = ("account", "membership_type", "fee_rate", "member", "member_type_history",
-               "member_iban", "account_group", "ledger_account", "cost_center", "period",
-               "posting_rule", "dues_carryover", "settings")
+               "member_iban", "account_group", "ledger_account", "cost_center",
+               "remembered_booking", "period", "posting_rule", "dues_carryover", "settings")
 DROP_TABLES = ("import_batch", "transaction", "allocation", "posting", "posting_row")
 # Übernahme nur teilweise: übernommene Monate vor dem neuen Start zählen nicht mehr
 _KEEP_WHERE = {"dues_carryover": "month >= ?"}

@@ -150,7 +150,7 @@ def test_pagination(client, db):
     db.commit()
     p1 = client.get("/transactions?year=2026").text
     p2 = client.get("/transactions?year=2026&page=2").text
-    assert p1.count('name="category_id"') == 100 and p2.count('name="category_id"') == 51
+    assert p1.count('/book?next=') == 100 and p2.count('/book?next=') == 51
     assert "page=2" in p1
 
 
@@ -251,9 +251,10 @@ def test_hidden_counter_shown_as_extra_option(client, db):
     ledger.set_counter_account(db, tx, acc, source="manual")
     ledger.set_account_hidden(db, acc, True)
     db.commit()
-    page = client.get("/transactions?year=2026").text
+    assert "4700 Altkonto" in client.get("/transactions?year=2026").text
+    page = client.get(f"/transactions/{tx}/book").text  # Verbuchen-Seite (#83)
     assert f'<option value="{acc}" selected>4700 Altkonto (ausgeblendet)</option>' in page
-    assert page.count(f'<option value="{acc}"') == 1
+    assert page.count(f'<option value="{acc}" selected>') == 1  # nur in Zeile 1 gewählt
 
 
 def test_split_booking_shows_text(client, db):
@@ -677,7 +678,7 @@ def test_transactions_filter_proposed(client, db):
     t = client.get("/transactions?year=all&proposed=1").text
     assert "Spende Sommerfest" in t
     assert "Material" not in t and ">Beitrag<" not in t
-    assert "Buchungen: <strong>1</strong>" in t
+    assert "Umsätze: <strong>1</strong>" in t
     t_all = client.get("/transactions?year=all").text
     assert "Material" in t_all
 
@@ -943,11 +944,10 @@ def test_unmatched_page_texts_and_category_form(client, db):
     ledger.create_account(db, "Ausgabe XY", "expense")
     db.commit()
     t = _text(client.get("/unmatched").text)
-    assert "Kein Mitglied nötig" in t and "Als erledigt kategorisieren" in t
+    assert "Kein Mitglied nötig" in t and "Verbuchen" in t and "Kategorie" not in t
     assert ("Zahlungseingänge ohne Mitglied. Gehört die Zahlung zu einem Mitglied, ordnen Sie sie zu. "
-            "Zinsen, Spenden und ähnliche Posten brauchen kein Mitglied: Wählen Sie eine Kategorie, "
-            "dann verschwindet die Zahlung aus dieser Liste.") in t
-    assert "Zinsen" in t and "Ausgabe XY" not in t
+            "Zinsen, Spenden und ähnliche Posten brauchen kein Mitglied: Verbuchen Sie sie auf ein "
+            "anderes Konto als „Beiträge“, dann verschwinden sie aus dieser Liste.") in t
 
 
 def test_unmatched_empty_state_unchanged(client, db):

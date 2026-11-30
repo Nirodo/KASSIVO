@@ -4,7 +4,7 @@ Der Modulname bleibt bis Schritt 3. Eine Regel zeigt auf ein Ertrags- oder Aufwa
 und bucht über ledger.set_counter_account; Kategorien gibt es ab Schema 4 nicht mehr.
 Keine Funktion ruft commit() (Aufrufer).
 """
-from kassivo import ledger
+from kassivo import ledger, matching
 
 # feste Zuordnung Regelfeld -> Spalte; nie SQL aus dem Feldnamen bauen
 FIELD_COLUMNS = {"purpose": "purpose", "cp_name": "cp_name", "cp_iban": "cp_iban"}
@@ -75,11 +75,16 @@ def apply_rules(conn, tx_ids: list[int] | None = None, overwrite: bool = False) 
         return 0
     closed = conn.execute("select start_date, end_date from period"
                           " where status = 'closed'").fetchall()
+    restart_row = conn.execute("select value from settings where key = ?",
+                               (ledger.RESTART_KEY,)).fetchone()
+    restart = restart_row[0] if restart_row else None
     txs = conn.execute(
-        "select t.id, t.booking_date, t.amount_cents, t.purpose, t.cp_name, t.cp_iban,"
+        "select t.id, t.booking_date, t.amount_cents, t.purpose, t.cp_name, t.cp_iban, t.member_id,"
         f' {ledger.BOOKED} as booked from "transaction" t').fetchall()
     wanted = None if tx_ids is None else set(tx_ids)
     changed = 0
+    known = matching.known_payers(conn)
+    fees = ledger.fees_account_id(conn)
     for tx in txs:
         if wanted is not None and tx["id"] not in wanted:
             continue
@@ -87,7 +92,12 @@ def apply_rules(conn, tx_ids: list[int] | None = None, overwrite: bool = False) 
             continue
         if any(s <= tx["booking_date"] <= e for s, e in closed):
             continue
+        if restart and tx["booking_date"][:7] < restart:
+            continue  # vor dem Neustart: Geld steckt im Eröffnungsbestand (#83)
+        member_payer = matching.is_member_payer(tx, known)
         for rule in rules:
+            if member_payer and rule["account_id"] != fees:
+                continue  # Eingang eines Mitglieds: Beitragslogik hat Vorrang (#83, C1)
             if _matches(rule, tx):
                 before = ledger.valid_posting_id(conn, tx["id"])
                 after = ledger.set_counter_account(conn, tx["id"], rule["account_id"],

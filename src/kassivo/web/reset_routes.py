@@ -45,7 +45,9 @@ _CARRIED_RE = re.compile(r"[0-9]{1,9}", re.ASCII)
 COUNTS = (("Mitglieder", "member", True), ("Mitgliedsarten", "membership_type", True),
           ("Bankkonten", "account", True), ("Konten", "ledger_account", True),
           ("Kontogruppen", "account_group", True), ("Kostenstellen", "cost_center", True),
-          ("Gemerkte Absender", "member_iban", True), ("Buchungsregeln", "posting_rule", True),
+          ("Gemerkte Absender", "member_iban", True),
+          ("Gemerkte Konten", "remembered_booking", True),
+          ("Buchungsregeln", "posting_rule", True),
           ("Buchungsperioden", "period", True), ("Umsätze", "transaction", False),
           ("Buchungen", "posting", False), ("Verteilungen", "allocation", False),
           ("Importe", "import_batch", False))

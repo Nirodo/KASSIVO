@@ -11,15 +11,25 @@
   <span class="hint">Wendet die Regeln erneut auf alle offenen Vorschläge an. Bestätigte Verteilungen und rückgängig gemachte Vorschläge bleiben unverändert.</span>
 </form>
 {% endif %}
-{% if period %}<p class="hint">Nur Umsätze der Buchungsperiode {{ period["name"] }} ({{ period["start_date"] | de_date }} bis {{ period["end_date"] | de_date }}). <a href="/transactions">Filter aufheben</a></p>{% endif %}
+{% if period %}<p class="hint">Nur Umsätze der Buchungsperiode {{ period["name"] }} ({{ period["start_date"] | de_date }} bis {{ period["end_date"] | de_date }}). <a href="/transactions?year=all">Alle Perioden zeigen</a></p>{% endif %}
+{% if outside %}<p class="notice" role="status">Es gibt außerhalb der aktiven Periode {{ outside }} neue oder zu prüfende Umsätze. <a href="/transactions?year=all">Alle Perioden zeigen</a></p>{% endif %}
 <form method="get" action="/transactions" class="filter" role="search">
-  {% if period %}<input type="hidden" name="period" value="{{ f.period }}">{% endif %}
+  <div class="field"><label for="period">Buchungsperiode</label>
+    <select id="period" name="period">
+      <option value="">Alle</option>
+      {% for p in periods %}<option value="{{ p['id'] }}"{% if f.period == p['id']|string %} selected{% endif %}>{{ p["name"] }}{% if p["status"] == "closed" %} (abgeschlossen){% endif %}</option>{% endfor %}
+    </select></div>
   <div class="field"><label for="year">Jahr (JJJJ oder „all“)</label>
     <input id="year" name="year" value="{{ f.year }}" maxlength="4"></div>
-  <div class="field"><label for="category">Kategorie</label>
+  <div class="field"><label for="status">Status</label>
+    <select id="status" name="status">
+      <option value="">Alle</option>
+      {% for k, text in status_text.items() %}<option value="{{ k }}"{% if f.status == k %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select></div>
+  <div class="field"><label for="category">Wofür</label>
     <select id="category" name="category">
       <option value="">Alle</option>
-      <option value="none"{% if f.category == "none" %} selected{% endif %}>Ohne Kategorie</option>
+      <option value="none"{% if f.category == "none" %} selected{% endif %}>Nicht verbucht</option>
       {% for c in cats %}<option value="{{ c['id'] }}"{% if f.category == c['id']|string %} selected{% endif %}>{{ c["name"] }}</option>{% endfor %}
     </select></div>
   <div class="field"><label for="kind">Art</label>
@@ -33,32 +43,40 @@
   <div class="field"><label class="check"><input type="checkbox" name="proposed" value="1"{% if f.proposed == "1" %} checked{% endif %}> Nur offene Vorschläge</label></div>
   <button type="submit">Filtern</button>
 </form>
-<div class="sums" aria-label="Summen der gefilterten Buchungen">
-  <p>Buchungen: <strong>{{ count }}</strong></p>
+<nav aria-label="Nach Status filtern"><ul class="pills">
+  <li>{% if not f.status %}<strong>Alle</strong>{% else %}<a href="{{ all_status_url }}">Alle</a>{% endif %}</li>
+  {% for s in status_links %}<li>{% if s.current %}<strong><span class="badge tx-{{ s.key }}">{{ s.text }}</span> {{ s.n }}</strong>{% else %}<a href="{{ s.url }}"><span class="badge tx-{{ s.key }}">{{ s.text }}</span> {{ s.n }}</a>{% endif %}</li>{% endfor %}
+</ul></nav>
+<div class="sums" aria-label="Summen der gefilterten Umsätze">
+  <p>Umsätze: <strong>{{ count }}</strong></p>
   <p>Einnahmen: <strong>{{ income | eur }}</strong></p>
   <p>Ausgaben: <strong>{{ expense | eur }}</strong></p>
 </div>
 {% if rows %}
 <div class="table-wrap">
 <table>
-  <caption>Buchungen, neueste zuerst (Seite {{ f.page }} von {{ pages }})</caption>
-  <thead><tr><th>Datum</th><th>Gegenpartei</th><th>Zweck</th><th class="num">Betrag</th><th>Kategorie</th><th>Mitglied</th><th>Verteilung</th></tr></thead>
+  <caption>Umsätze, neueste zuerst (Seite {{ f.page }} von {{ pages }})</caption>
+  <thead><tr><th>Datum</th><th>Gegenpartei</th><th>Zweck</th><th class="num">Betrag</th><th>Status</th><th>Wofür</th><th>Mitglied</th><th>Verteilung</th></tr></thead>
   <tbody>
   {% for r in rows %}
+  {% set tid = r.tx["id"] %}
   <tr>
     {{ row.tx_cells(r) }}
-    <td>{% if r.tx["amount_cents"] == 0 %}—{% elif r.tx["booked"] and r.tx["counter_id"] is none %}aufgeteilt{% else %}{{ ui.category_form(r.tx["id"], r.tx["counter_id"], cats, next_url, extra=hidden.get(r.tx["counter_id"])) }}{% endif %}</td>
+    <td><span class="badge tx-{{ r.tx['status'] }}">{{ status_text[r.tx["status"]] }}</span>
+      {%- if checks.get(tid) %}<br><span class="hint">{{ checks[tid] }}</span>{% endif %}</td>
+    <td>{{ counters.get(tid, "") }}
+      {%- if r.tx["amount_cents"] != 0 %}<br><a href="/transactions/{{ tid }}/book?next={{ next_url | urlencode }}">{% if r.tx["booked"] %}Ändern{% else %}Verbuchen{% endif %}<span class="visually-hidden"> Umsatz {{ tid }}</span></a>{% endif %}</td>
     <td>{% if r.tx["amount_cents"] > 0 %}{{ r.tx["member_name"] or "—" }}
-      {{ ui.member_form(r.tx["id"], r.tx["member_id"], members, next_url) }}{% else %}—{% endif %}</td>
-    <td>{% if r.tx["member_id"] %}<a href="/transactions/{{ r.tx['id'] }}/allocate?next={{ next_url | urlencode }}">Verteilung<span class="visually-hidden"> für Buchung {{ r.tx["id"] }}</span></a>{% endif %}
-      {%- if reasons.get(r.tx["id"]) %}<br><span class="hint">{{ reasons[r.tx["id"]] }}</span>{% endif %}</td>
+      {{ ui.member_form(tid, r.tx["member_id"], members, next_url) }}{% else %}—{% endif %}</td>
+    <td>{% if r.tx["member_id"] %}<a href="/transactions/{{ tid }}/allocate?next={{ next_url | urlencode }}">Verteilung<span class="visually-hidden"> für Buchung {{ tid }}</span></a>{% endif %}
+      {%- if reasons.get(tid) %}<br><span class="hint">{{ reasons[tid] }}</span>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
 {% else %}
-<p>Keine Buchungen für diesen Filter.</p>
+<p>Keine Umsätze für diesen Filter.</p>
 {% endif %}
 <nav class="pager" aria-label="Seiten">
   {% if prev_url %}<a href="{{ prev_url }}">Zurück</a>{% endif %}

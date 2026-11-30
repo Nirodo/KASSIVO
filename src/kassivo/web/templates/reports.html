@@ -17,13 +17,13 @@
   <p id="chart-error-draw" class="chart-error hidden" role="status">Das Diagramm konnte nicht gezeichnet werden. Die Tabellen unten enthalten dieselben Zahlen.</p>
   <div class="chart-grid">
     <section>
-      <h2>Ausgaben nach Kategorie</h2>
-      <div id="chart-expense-box" class="chart-box"><canvas id="chart-expense" role="img" aria-label="Tortendiagramm: Ausgaben nach Kategorie, {{ year }}. Die Zahlen stehen in der Tabelle Kategorien unten."></canvas></div>
+      <h2>Ausgaben nach Konto</h2>
+      <div id="chart-expense-box" class="chart-box"><canvas id="chart-expense" role="img" aria-label="Tortendiagramm: Ausgaben nach Konto, {{ year }}. Die Zahlen stehen in der Tabelle Konten unten."></canvas></div>
       <p id="chart-expense-empty" class="chart-empty hidden" role="status">Keine Ausgaben in diesem Jahr.</p>
     </section>
     <section>
-      <h2>Einnahmen nach Kategorie</h2>
-      <div id="chart-income-box" class="chart-box"><canvas id="chart-income" role="img" aria-label="Tortendiagramm: Einnahmen nach Kategorie, {{ year }}. Die Zahlen stehen in der Tabelle Kategorien unten."></canvas></div>
+      <h2>Einnahmen nach Konto</h2>
+      <div id="chart-income-box" class="chart-box"><canvas id="chart-income" role="img" aria-label="Tortendiagramm: Einnahmen nach Konto, {{ year }}. Die Zahlen stehen in der Tabelle Konten unten."></canvas></div>
       <p id="chart-income-empty" class="chart-empty hidden" role="status">Keine Einnahmen in diesem Jahr.</p>
     </section>
   </div>
@@ -38,8 +38,8 @@
   <h2>Zahlen im Detail</h2>
   <div class="table-wrap">
   <table>
-    <caption>Einnahmen und Ausgaben je Kategorie, {{ year }}</caption>
-    <thead><tr><th scope="col">Kategorie</th><th scope="col" class="num">Einnahmen</th><th scope="col" class="num">Ausgaben</th></tr></thead>
+    <caption>Einnahmen und Ausgaben je Konto, {{ year }}</caption>
+    <thead><tr><th scope="col">Konto</th><th scope="col" class="num">Einnahmen</th><th scope="col" class="num">Ausgaben</th></tr></thead>
     <tbody>
     {% for c in s.by_category %}
     <tr><th scope="row">{{ c.name }}</th><td class="num">{{ c.income_cents | eur }}</td><td class="num">{{ c.expense_cents | eur }}</td></tr>

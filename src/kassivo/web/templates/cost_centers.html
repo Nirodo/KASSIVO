@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Kostenstellen{% endblock %}
+{% block content %}
+<p>Eine Kostenstelle sagt, für welchen Zweck oder Bereich Geld eingenommen oder ausgegeben wurde (z. B. Sommerfest, Jugend). Sie ist freiwillig und wird beim Verbuchen je Zeile gewählt.</p>
+{{ ui.error_list(errors) }}
+<form method="post" action="/cost-centers" class="inline">
+  <label for="cc-new">Neue Kostenstelle</label>
+  <input id="cc-new" name="name" value="{{ new_name }}" maxlength="100" required>
+  <button type="submit">Anlegen</button>
+</form>
+{% if rows %}
+<div class="table-wrap">
+<table>
+  <caption>Kostenstellen</caption>
+  <thead><tr><th>Name</th><th>Benutzt in Buchungszeilen</th><th>Umbenennen</th><th>Ausblenden oder löschen</th></tr></thead>
+  <tbody>
+  {% for c in rows %}
+  <tr>
+    <td>{{ c["name"] }}{% if c["hidden"] %} <span class="badge">ausgeblendet</span>{% endif %}</td>
+    <td class="num">{{ c["used"] }}</td>
+    <td><form method="post" action="/cost-centers/{{ c['id'] }}" class="inline">
+      <label class="visually-hidden" for="cc-{{ c['id'] }}">Neuer Name für {{ c["name"] }}</label>
+      <input id="cc-{{ c['id'] }}" name="name" value="{{ c['name'] }}" maxlength="100" required>
+      <button type="submit">Speichern</button>
+    </form></td>
+    <td>
+      {% if c["hidden"] %}<form method="post" action="/cost-centers/{{ c['id'] }}/show" class="inline"><button type="submit">Einblenden<span class="visually-hidden"> {{ c["name"] }}</span></button></form>
+      {% else %}<form method="post" action="/cost-centers/{{ c['id'] }}/hide" class="inline"><button type="submit">Ausblenden<span class="visually-hidden"> {{ c["name"] }}</span></button></form>{% endif %}
+      {% if not c["used"] %}<form method="post" action="/cost-centers/{{ c['id'] }}/delete" class="inline"><button type="submit" class="danger">Löschen<span class="visually-hidden"> {{ c["name"] }}</span></button></form>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="hint">Benutzte Kostenstellen lassen sich nur ausblenden. Ausgeblendete erscheinen nicht mehr in der Auswahl beim Verbuchen.</p>
+{% else %}
+<p>Noch keine Kostenstellen.</p>
+{% endif %}
+{% endblock %}

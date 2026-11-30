@@ -69,7 +69,7 @@ def test_without_category(conn):
     _tx(conn, "2026-03-05", 700)
     s = year_summary(conn, 2026)
     assert s["by_category"] == [
-        {"name": "Ohne Kategorie", "income_cents": 700, "expense_cents": 0}
+        {"name": "Nicht verbucht", "income_cents": 700, "expense_cents": 0}
     ]
 
 

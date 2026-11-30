@@ -49,6 +49,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
+from kassivo import ledger
 from kassivo.db import get_setting, set_setting
 from kassivo.members import expected_cents, list_members
 from kassivo.months import add_months, month_end, month_range
@@ -168,14 +169,17 @@ def _status(month: str, expected: int, paid: int, today: date) -> MonthStatus:
     return MonthStatus(month, expected, paid, status)
 
 
+# amount_cents ist in der Beitragslogik der beitragsfähige Betrag (#83, I1): mit gültiger
+# Buchung nur der Anteil auf "Beiträge", sonst der ganze Eingang. raw_cents ist der Umsatz.
+_TX_COLS = (f"select t.id, {ledger.FEE_CENTS} as amount_cents, t.amount_cents as raw_cents,"
+            ' t.member_id, t.booking_date from "transaction" t where t.id=?')
+
+
 def _incoming_tx(conn, tx_id: int):
-    tx = conn.execute(
-        'select id, amount_cents, member_id, booking_date from "transaction"'
-        " where id=?", (tx_id,),
-    ).fetchone()
+    tx = conn.execute(_TX_COLS, (tx_id,)).fetchone()
     if tx is None:
         raise ValueError(f"unbekannte Buchung {tx_id}")
-    if tx["amount_cents"] <= 0:
+    if tx["raw_cents"] <= 0:
         raise ValueError(f"Buchung {tx_id} ist kein Zahlungseingang")
     if tx["member_id"] is None:
         raise ValueError(f"Buchung {tx_id} ist keinem Mitglied zugeordnet")
@@ -343,6 +347,8 @@ def _compute(conn, tx, ctx: _Ctx | None = None) -> _Plan:
     start = _start_month(ctx, member, booking_month)
     if ctx.check_start and booking_month < ctx.check_start:
         return _Plan([], outside=True)
+    if amount <= 0:  # kein Beitragsanteil: nie eine 0,00-€-Zeile speichern (#83)
+        return _Plan([])
     part = _part_paid_month(member, tx, start, booking_month)
     if part is not None:
         return _Plan([(part, amount)])  # vervollständigt (oder ergänzt) den Monat
@@ -636,10 +642,8 @@ def review_reason(conn, tx_id: int, ctx: _Ctx | None = None) -> str | None:
         "select status, source from allocation where tx_id=?", (tx_id,)).fetchall()
     if not rows or any(r["status"] == "confirmed" for r in rows):
         return None
-    tx = conn.execute(
-        'select id, amount_cents, member_id, booking_date from "transaction" where id=?',
-        (tx_id,)).fetchone()
-    if tx is None or tx["member_id"] is None or tx["amount_cents"] <= 0:
+    tx = conn.execute(_TX_COLS, (tx_id,)).fetchone()
+    if tx is None or tx["member_id"] is None or tx["raw_cents"] <= 0:
         return None
     if any(r["source"] == "manual" for r in rows):
         return REASON_MANUAL
@@ -954,6 +958,11 @@ def confirm_allocations(conn, tx_id: int, allocs: list[tuple[str, int]]) -> None
             raise ValueError(f"Monat {month} doppelt")
         months.add(month)
     if sum(c for _, c in allocs) != tx["amount_cents"]:
+        if tx["amount_cents"] != tx["raw_cents"]:
+            raise ValueError(
+                "Summe der Verteilung entspricht nicht dem Beitragsanteil des Umsatzes "
+                f"({tx['amount_cents'] // 100},{tx['amount_cents'] % 100:02d} € sind auf "
+                "„Beiträge“ verbucht)")
         raise ValueError("Summe der Verteilung entspricht nicht dem Buchungsbetrag")
     _check_restart(conn, tx["booking_date"], months)
     try:
@@ -1072,3 +1081,29 @@ def payment_history(conn, member_id: int) -> list[dict]:
             "purpose": t["purpose"], "allocations": allocs,
         })
     return out
+
+
+def fee_share_changed(conn, tx_id: int, before: int, after: int) -> None:
+    """Folgt einer Umbuchung, die den Beitragsanteil eines Mitgliedseingangs ändert (#83, I1).
+
+    Vom Nutzer bestätigte Verteilungen werden nie still verworfen: dann ValueError, und der
+    Aufrufer rollt die Umbuchung zurück. Sonst werden Vorschläge und automatische
+    Verteilungen neu berechnet. Ohne commit."""
+    if before == after:
+        return
+    tx = conn.execute('select member_id, amount_cents from "transaction" where id=?',
+                      (tx_id,)).fetchone()
+    if tx is None or tx["member_id"] is None or tx["amount_cents"] <= 0:
+        return
+    rows = conn.execute("select status, source from allocation where tx_id=?",
+                        (tx_id,)).fetchall()
+    if any(r["status"] == "confirmed" and r["source"] == "manual" for r in rows):
+        raise ValueError(
+            "Die Verteilung dieses Umsatzes auf Beitragsmonate haben Sie bestätigt. Die Änderung "
+            "würde den Beitragsanteil ändern. Bitte zuerst auf der Seite „Verteilung“ die "
+            "Verteilung aufheben und dann erneut speichern. Es wurde nichts gespeichert.")
+    if any(r["source"] == "manual" for r in rows):  # Vorschlag des Nutzers bleibt einer
+        rebuild_member(conn, tx["member_id"], exclude=tx_id)
+        propose_allocations(conn, tx_id, commit=False, auto=False)
+    else:
+        rebuild_member(conn, tx["member_id"])

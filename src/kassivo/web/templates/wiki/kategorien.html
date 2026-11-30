@@ -9,7 +9,7 @@
 <p>Konten legen Sie im <a href="/accounts">Kontenplan</a> an. Die Seite <a href="/categories">Regeln</a> (/categories) zeigt die Ertrags- und Aufwandskonten mit ihren Regeln.</p>
 <h3>Regel anlegen</h3>
 <ol class="steps">
-  <li>Wählen Sie unter „Regel anlegen“ das „Konto (Kategorie)“, auf das die Regel bucht.</li>
+  <li>Wählen Sie unter „Regel anlegen“ das „Konto“, auf das die Regel bucht.</li>
   <li>Wählen Sie das „Feld“: „Verwendungszweck“, „Name der Gegenpartei“ oder „IBAN der Gegenpartei“.</li>
   <li>Tragen Sie bei „Enthält (Pflicht)“ den Text ein, der im Feld vorkommen muss.</li>
   <li>Setzen Sie bei Bedarf die „Priorität“, einen „Mindestbetrag“ und einen „Höchstbetrag“.</li>
@@ -18,11 +18,11 @@
 <h3>Regeln auf vorhandene Buchungen anwenden</h3>
 <ol class="steps">
   <li>Gehen Sie zum Abschnitt „Regeln auf alle Buchungen anwenden“.</li>
-  <li>Lassen Sie „Gesetzte Kategorien überschreiben“ leer, wenn nur Buchungen ohne Kategorie eine bekommen sollen.</li>
+  <li>Lassen Sie „Verbuchte Umsätze überschreiben“ leer, wenn nur nicht verbuchte Umsätze verbucht werden sollen.</li>
   <li>Wählen Sie „Regeln anwenden“. KASSIVO meldet zum Beispiel: „Regeln angewendet: 3 Buchungen geändert.“</li>
 </ol>
-<h3>Eine Buchung von Hand kategorisieren</h3>
-<p>In <a href="/transactions">Buchungen</a> steht in der Spalte „Kategorie“ eine Auswahl. Wählen Sie die Kategorie und dann „Setzen“. Mit „Ohne Kategorie“ nehmen Sie die Kategorie wieder weg. Der Filter oberhalb der Liste (Jahr, „Kategorie“ mit der Wahl „Ohne Kategorie“, „Art“ und Suchtext) findet Buchungen wieder. Wählen Sie „Filtern“, um ihn anzuwenden.</p>
+<h3>Einen Umsatz von Hand verbuchen</h3>
+<p>In <a href="/transactions">Buchungen</a> hat jeder Umsatz einen Status: „Neu“ (noch nicht verbucht), „Prüfen“ (der Grund steht darunter, zum Beispiel Beitrag ohne Mitglied), „Verbucht“ oder „Gesperrt“ (nicht verbuchbar, etwa in einer abgeschlossenen Periode, vor einem Neustart oder bei 0,00 €). Klicken Sie auf „Verbuchen“ (bei verbuchten Umsätzen „Ändern“) und wählen Sie bei „Wofür?“ das Konto, optional eine <a href="/cost-centers">Kostenstelle</a> und bei Eingängen ein Mitglied. Zum Aufteilen füllen Sie mehrere Zeilen mit Beträgen aus. „Für diesen Absender merken“ merkt Konto und Kostenstelle für weitere Umsätze dieses Absenders. „Speichern und nächster“ öffnet gleich den nächsten neuen Umsatz der Liste. Die Liste zeigt zuerst die aktive Buchungsperiode; der Filter (Periode, Jahr, Status, „Wofür“, „Art“ und Suchtext) findet Umsätze wieder, sobald Sie „Filtern“ wählen.</p>
 
 <h2>So arbeiten Regeln</h2>
 <ul>
@@ -34,7 +34,7 @@
 
 <h2>Beispiele</h2>
 <div class="callout callout-example">
-  <p><strong>Beispiel:</strong> Zinsen der Bank. Sie legen für das Konto „Zinsen“ eine Regel an: Feld „Verwendungszweck“, Enthält „Zinsen für Guthaben“. Die Quartalsabrechnung der Bank (ohne Gegenpartei) bekommt beim Import die Kategorie „Zinsen“ und erscheint nie in „Unklar“, denn eine Zahlung mit einer anderen Kategorie als „Beiträge“ braucht kein Mitglied. Vorhandene Abrechnungen kategorisieren Sie mit „Regeln anwenden“ oder in <a href="/unmatched">Unklar</a> mit „Als erledigt kategorisieren“.</p>
+  <p><strong>Beispiel:</strong> Zinsen der Bank. Sie legen für das Konto „Zinsen“ eine Regel an: Feld „Verwendungszweck“, Enthält „Zinsen für Guthaben“. Die Quartalsabrechnung der Bank (ohne Gegenpartei) wird beim Import auf „Zinsen“ verbucht und erscheint nie in „Unklar“, denn eine Zahlung auf einem anderen Konto als „Beiträge“ braucht kein Mitglied. Vorhandene Abrechnungen verbuchen Sie mit „Regeln anwenden“ oder in <a href="/unmatched">Unklar</a> mit „Verbuchen“.</p>
 </div>
 <div class="callout callout-example">
   <p><strong>Beispiel:</strong> Sie haben im Kontenplan das Aufwandskonto „Miete“ und legen eine Regel an: Feld „Verwendungszweck“, Enthält „Hallenmiete“. Eine Ausgabe mit dem Zweck „Hallenmiete März 2026“ bekommt beim nächsten Import die Kategorie „Miete“.</p>
@@ -50,9 +50,9 @@
 <ul>
   <li><strong>Neue Importe:</strong> Regeln wirken beim Import automatisch auf die neuen Buchungen. Eine neue oder geänderte Regel ändert alte Buchungen erst, wenn Sie „Regeln anwenden“ wählen.</li>
   <li><strong>Beiträge:</strong> Ordnen Sie eine Zahlung einem Mitglied zu und hat sie noch keine Kategorie, setzt KASSIVO „Beiträge“. Eine vorhandene Kategorie bleibt.</li>
-  <li><strong>Überschreiben:</strong> Mit „Gesetzte Kategorien überschreiben“ gilt eine passende Regel auch für Buchungen, die schon eine Kategorie haben. Dafür müssen Sie zusätzlich „Ich bestätige das Überschreiben (nur nötig beim Überschreiben)“ anhaken. Sonst lehnt KASSIVO ab („Zum Überschreiben bitte ausdrücklich bestätigen.“). Passt keine Regel, bleibt eine vorhandene Kategorie stehen.</li>
-  <li><strong>Reservierter Name:</strong> „Ohne Kategorie“ ist kein echter Name und lässt sich nicht als Konto anlegen.</li>
-  <li><strong>Korrektur:</strong> Wählen Sie eine andere Kategorie, storniert KASSIVO die bisherige Verbuchung und bucht neu. Die gleiche Kategorie noch einmal ändert nichts.</li>
+  <li><strong>Überschreiben:</strong> Mit „Verbuchte Umsätze überschreiben“ gilt eine passende Regel auch für Buchungen, die schon eine Kategorie haben. Dafür müssen Sie zusätzlich „Ich bestätige das Überschreiben (nur nötig beim Überschreiben)“ anhaken. Sonst lehnt KASSIVO ab („Zum Überschreiben bitte ausdrücklich bestätigen.“). Passt keine Regel, bleibt eine vorhandene Kategorie stehen.</li>
+  <li><strong>Reservierter Name:</strong> „Nicht verbucht“ ist kein echter Name und lässt sich nicht als Konto anlegen.</li>
+  <li><strong>Korrektur:</strong> Wählen Sie auf der Seite „Verbuchen“ ein anderes Konto, storniert KASSIVO die bisherige Buchung und bucht neu. Dieselbe Auswahl noch einmal ändert nichts. „Buchung aufheben“ storniert nur. In einer abgeschlossenen Periode und vor einem Neustart ist nichts änderbar; die Seite nennt den Grund.</li>
   <li>In dieser Version lassen sich Regeln nur anlegen, nicht ändern oder löschen.</li>
 </ul>
 <div class="callout callout-warn">
