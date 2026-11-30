@@ -1,4 +1,7 @@
-"""Gemerkte Zuordnungen (#55): ansehen, ändern, vergessen.
+"""Gemerkte Zuordnungen (#55, #83): ansehen, ändern, vergessen.
+
+Zwei Abschnitte: Mitglied je Absender-IBAN (member_iban, matching.py) und Konto mit
+Kostenstelle je Absender und Richtung (remembered_booking, remember.py).
 
 Ändern und Vergessen ordnen keine Zahlungen um. IBANs erscheinen nur
 maskiert, nie in URLs oder Fehlertexten. Ein Eintrag wird über rowid UND
@@ -11,7 +14,7 @@ from collections import Counter
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 
-from kassivo import matching
+from kassivo import ledger, matching, remember
 from kassivo.iban import normalize_iban
 from kassivo.ingest import mask_iban
 from kassivo.members import list_members
@@ -44,8 +47,16 @@ async def zuordnungen(request: Request, conn=Depends(get_conn)):
     masks = Counter(r["iban"] for r in rows)
     for r in rows:
         r["code"] = r["check"][:6] if masks[r["iban"]] > 1 else ""
-    return render(request, "zuordnungen.html", rows=rows, members=list_members(conn),
-                  multi=MULTI)
+    return _render(request, conn, rows)
+
+
+def _render(request, conn, rows, status=200, errors=None):
+    accounts = [{"id": a["id"], "name": ledger.account_label(a), "kind": a["kind"]}
+                for a in ledger.list_accounts(conn, visible_only=True,
+                                              kinds=("income", "expense"))]
+    return render(request, "zuordnungen.html", status, rows=rows, members=list_members(conn),
+                  multi=MULTI, bookings=remember.entries(conn), accounts=accounts,
+                  ccs=ledger.list_cost_centers(conn, visible_only=True), errors=errors or [])
 
 
 @router.post("/zuordnungen/{entry_id:int}")
@@ -77,5 +88,47 @@ async def zuordnung_forget(request: Request, entry_id: int, check: str = Form(""
         matching.forget(conn, entry_id, check)
     except ValueError:
         return _error(request, STALE, 404)
+    return RedirectResponse(with_note("/zuordnungen", "remembered_forgotten", 0),
+                            status_code=303)
+
+
+# --- Konto und Kostenstelle (#83) ------------------------------------------------
+
+def _booking_exists(conn, entry_id: int, check: str) -> bool:
+    return any(e["id"] == entry_id and hmac.compare_digest(e["check"], check)
+               for e in remember.entries(conn))
+
+
+@router.post("/zuordnungen/konto/{entry_id:int}")
+async def booking_save(request: Request, entry_id: int, check: str = Form(""),
+                       account_id: str = Form(""), cc_id: str = Form(""),
+                       conn=Depends(get_conn)):
+    check_id(entry_id)
+    if not _booking_exists(conn, entry_id, check):
+        return _error(request, STALE, 404)
+    account = parse_id(account_id)
+    cc = parse_id(cc_id) if cc_id.strip() else None
+    if account is None or (cc_id.strip() and cc is None):
+        return _error(request, "Bitte ein Konto und optional eine Kostenstelle wählen.", 422)
+    try:
+        remember.update(conn, entry_id, check, account, cc)
+    except ValueError as e:
+        conn.rollback()
+        return _error(request, str(e), 422)
+    conn.commit()
+    return RedirectResponse(with_note("/zuordnungen", "booking_remembered_saved", 0),
+                            status_code=303)
+
+
+@router.post("/zuordnungen/konto/{entry_id:int}/forget")
+async def booking_forget(request: Request, entry_id: int, check: str = Form(""),
+                         conn=Depends(get_conn)):
+    check_id(entry_id)
+    try:
+        remember.forget(conn, entry_id, check)
+    except ValueError:
+        conn.rollback()
+        return _error(request, STALE, 404)
+    conn.commit()
     return RedirectResponse(with_note("/zuordnungen", "remembered_forgotten", 0),
                             status_code=303)
