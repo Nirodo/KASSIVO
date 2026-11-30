@@ -255,3 +255,17 @@ def test_unmatched_links_to_booking_without_category_word(client, db):
     t = tx(db, 1700)
     r = client.get("/unmatched")
     assert f"/transactions/{t}/book?next=" in r.text and "Kategorie" not in r.text
+
+
+@pytest.mark.parametrize("path", ["/", "/transactions?year=all", "/unmatched", "/accounts",
+                                  "/balances", "/categories", "/reports", "/zuordnungen",
+                                  "/cost-centers", "/import", "/periods"])
+def test_no_category_word_outside_wiki(client, db, path):
+    """Das Wort Kategorie verschwindet aus der Oberfläche (#83); das Wiki zählt nicht."""
+    t = tx(db, 1700)
+    ledger.book_tx(db, t, [ledger.Part(acc(db, 3100), 1700)], source="manual")
+    db.commit()
+    r = client.get(path)
+    assert r.status_code == 200
+    text = re.sub(r'href="/wiki/[^"]*"', "", r.text)
+    assert "Kategorie" not in text and "kategorisiert" not in text

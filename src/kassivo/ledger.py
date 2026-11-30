@@ -19,7 +19,7 @@ KINDS = ("asset", "liability", "income", "expense")
 KIND_TEXT = {"asset": "Aktiv", "liability": "Passiv", "income": "Ertrag", "expense": "Aufwand"}
 SOURCES = ("migration", "import", "rule", "fee", "manual", "opening", "closing", "carryover")
 # bis Schritt 3 Anzeigename für Umsätze ohne Buchung; darf kein Konto heißen
-RESERVED_NAME = "Ohne Kategorie"
+RESERVED_NAME = "Nicht verbucht"  # Zeile der Reports für Ungebuchtes
 MAX_NAME = 100
 MAX_NUMBER = 99999
 
@@ -564,7 +564,7 @@ def book_tx(conn, tx_id: int, parts: list[Part], *, source: str) -> int:
 
 def set_counter_account(conn, tx_id: int, account_id: int | None, *,
                         cost_center_id: int | None = None, source: str) -> int | None:
-    """Ein Gegenkonto für den ganzen Umsatz; None heißt "Ohne Kategorie" (stornieren)."""
+    """Ein Gegenkonto für den ganzen Umsatz; None heißt nicht verbucht (stornieren)."""
     if account_id is None:
         unbook_tx(conn, tx_id, source=source)
         return None

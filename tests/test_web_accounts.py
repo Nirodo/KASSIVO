@@ -78,8 +78,8 @@ def test_page_blocks_groups_and_start_plan(client):
     assert "Umlaufvermögen" in _block(t, "asset") and "Eigenkapital" in _block(t, "liability")
     asset = _block(t, "asset")
     assert asset.index("1000") < asset.index("1200")
-    assert ("Die Konten ersetzen ab dieser Version die Kategorien. Ertragskonten erscheinen in"
-            " der Auswahl „Kategorie“ für Eingänge, Aufwandskonten für Ausgänge.") in t
+    assert ("Ertrags- und Aufwandskonten erscheinen beim Verbuchen in der Auswahl „Wofür?“;"
+            " die zur Richtung des Umsatzes passende Art steht oben.") in t
     assert "KASSIVO folgt keinem amtlichen Kontenrahmen." in t
     assert "<script" not in t and "style=" not in t
 
@@ -158,7 +158,7 @@ def test_create_shows_free_number_hints(client):
     ({"name": "Neu", "number": "100000", "kind": "asset"}, "ganze Zahl von 1 bis 99999"),
     ({"name": "  ", "number": "", "kind": "asset"}, "1 bis 100 Zeichen"),
     ({"name": "x" * 101, "number": "", "kind": "asset"}, "1 bis 100 Zeichen"),
-    ({"name": "Ohne Kategorie", "number": "", "kind": "expense"}, "reserviert"),
+    ({"name": "Nicht verbucht", "number": "", "kind": "expense"}, "reserviert"),
     ({"name": "Neu", "number": "", "kind": "bogus"}, "Unbekannte Kontoart."),
     ({"name": "Neu", "number": "", "kind": "asset", "group_id": "abc"}, "Kontogruppe"),
     ({"name": "Neu", "number": "", "kind": "asset", "group_id": "999999"}, "Kontogruppe"),
@@ -214,14 +214,15 @@ def test_rename_changes_transaction_list_and_report(client, db):
 # --- Ausblenden und löschen -----------------------------------------------------------
 
 def test_hide_removes_from_select_but_booking_stays_visible(client, db):
-    account = book_on(db, _tx(db), "Altkonto")
-    _tx(db, purpose="Zweite")
+    first = _tx(db)
+    account = book_on(db, first, "Altkonto")
+    second = _tx(db, purpose="Zweite")
     db.commit()
     assert client.post(f"/accounts/{account}/hidden", data={"hidden": "1"}).status_code == 303
-    t = client.get("/transactions?year=all").text
-    assert "Altkonto" in t
-    forms = re.findall(r'<select id="cat-\d+".*?</select>', t, re.S)
-    assert len(forms) == 2 and sum("Altkonto" in f for f in forms) == 1
+    assert "Altkonto" in client.get("/transactions?year=all").text
+    # Verbuchen-Seite (#83): nur der schon gebuchte Umsatz zeigt das ausgeblendete Konto
+    assert "Altkonto (ausgeblendet)" in client.get(f"/transactions/{first}/book").text
+    assert "Altkonto" not in client.get(f"/transactions/{second}/book").text
 
 
 def test_hide_required_account_explains(client, db):

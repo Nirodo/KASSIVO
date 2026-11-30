@@ -8,7 +8,7 @@
 {% if applied is not none %}<p class="notice" role="status">Regeln angewendet: {{ applied }} Buchung{{ "" if applied == 1 else "en" }} geändert.</p>{% endif %}
 <section>
   <h2>Konten und Regeln</h2>
-  <p>Die Kategorien sind ab dieser Version Konten: Ertragskonten für Eingänge, Aufwandskonten für Ausgänge. Konten legen Sie im <a href="/accounts">Kontenplan</a> an.</p>
+  <p>Regeln verbuchen Umsätze beim Import auf ein Konto: Ertragskonten für Eingänge, Aufwandskonten für Ausgänge. Was beim Verbuchen für einen Absender gemerkt ist, geht vor. Konten legen Sie im <a href="/accounts">Kontenplan</a> an.</p>
   <div class="table-wrap">
   <table>
     <caption>Ertrags- und Aufwandskonten mit ihren Regeln (kleinere Priorität gilt zuerst)</caption>
@@ -29,7 +29,7 @@
   <form method="post" action="/categories">
     <input type="hidden" name="form" value="rule">
     {% set v = values if form == "rule" else {} %}
-    <div class="field"><label for="rule_category">Konto (Kategorie)</label>
+    <div class="field"><label for="rule_category">Konto</label>
       <select id="rule_category" name="category_id">{% for c in cats %}<option value="{{ c['id'] }}"{% if v.get('category_id') == c['id']|string %} selected{% endif %}>{{ c["label"] }}</option>{% endfor %}</select></div>
     <div class="field"><label for="field">Feld</label>
       <select id="field" name="field">{% for k, t in field_text.items() %}<option value="{{ k }}"{% if v.get('field') == k %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
@@ -47,8 +47,8 @@
 <section>
   <h2>Regeln auf alle Buchungen anwenden</h2>
   <form method="post" action="/categories/apply">
-    <p>Ohne Häkchen bleiben bereits gesetzte Kategorien unverändert. Beim Überschreiben wird eine abweichende Buchung storniert und neu gebucht.</p>
-    <p><label class="check"><input type="checkbox" name="overwrite" value="on"> Gesetzte Kategorien überschreiben</label></p>
+    <p>Ohne Häkchen bleiben bereits verbuchte Umsätze unverändert. Beim Überschreiben wird eine abweichende Buchung storniert und neu gebucht.</p>
+    <p><label class="check"><input type="checkbox" name="overwrite" value="on"> Verbuchte Umsätze überschreiben</label></p>
     <p><label class="check"><input type="checkbox" name="confirm" value="yes"> Ich bestätige das Überschreiben (nur nötig beim Überschreiben)</label></p>
     <button type="submit">Regeln anwenden</button>
   </form>

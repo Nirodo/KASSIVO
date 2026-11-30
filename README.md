@@ -16,7 +16,7 @@ Kontoumsätze kommen per Datei-Import (CAMT V8, Sparkasse). Eine direkte Bankabf
 - **Mitglieder** (Wiki: "Mitglieder"): Anlegen, Stammdaten ändern, Mitgliedsart Aktiv oder Passiv mit Gültigkeitsmonat wechseln, Eintritt und Austritt, IBAN des Mitglieds. Neue Mitglieder zahlen ab dem Monat nach dem Eintritt, der Austrittsmonat ist noch voll zu zahlen.
 - **Beiträge und Prüfungsstart** (Wiki: "Beiträge und Prüfungsstart"): Beitrag je Mitgliedsart mit Gültig-ab-Monat. Eine Änderung wirkt nur ab diesem Monat. Der Prüfungsstart legt fest, ab wann Beiträge geprüft werden.
 - **Import** (Wiki: "Kontoexport importieren"): ZIP mit Tagesdateien oder einzelne XML-Datei im Format `camt.052.001.08`. Bereits importierte Umsätze erkennt KASSIVO als Duplikate, ein mehrfacher Import ist sicher.
-- **Zuordnung** (Wiki: "Zahlungen zuordnen"): Zahlungseingänge ordnet KASSIVO über die Absender-IBAN automatisch Mitgliedern zu, lernt dabei aus Ihren Zuordnungen ("Absender merken") und sammelt alles Unklare in der Liste "Unklar". Zahlungen, die kein Mitglied brauchen (zum Beispiel Zinsen der Bank), verlassen "Unklar", sobald Sie ihnen eine Kategorie außer "Beiträge" geben ("Kein Mitglied nötig", "Als erledigt kategorisieren"), oder eine Regel kategorisiert sie schon beim Import.
+- **Zuordnung** (Wiki: "Zahlungen zuordnen"): Zahlungseingänge ordnet KASSIVO über die Absender-IBAN automatisch Mitgliedern zu, lernt dabei aus Ihren Zuordnungen ("Absender merken") und sammelt alles Unklare in der Liste "Unklar". Zahlungen, die kein Mitglied brauchen (zum Beispiel Zinsen der Bank), verlassen "Unklar", sobald Sie sie auf ein anderes Konto als "Beiträge" verbuchen ("Kein Mitglied nötig", "Verbuchen"), oder Gemerktes oder eine Regel verbucht sie schon beim Import.
 - **Verteilung** (Wiki: "Verteilung auf Beitragsmonate"): Jede Zahlung wird auf Beitragsmonate verteilt. Eindeutige Zahlungen verteilt KASSIVO selbst (Seite "Automatisch verteilt", mit "Rückgängig"), nur echte Ausnahmen bleiben ein Vorschlag, den Sie prüfen und bestätigen.
 - **Kategorien und Regeln** (Wiki: "Kategorien und Regeln"): Regeln nach Zweck, Name oder IBAN der Gegenpartei mit Priorität und Betragsgrenzen ordnen Buchungen Kategorien zu.
 - **Beitragsübersicht** (Wiki: "Beitragsübersicht"): Raster Mitglieder mal Monate mit den Status Bezahlt, Teilweise, Offen, Überfällig, dazu die Zahlungshistorie je Mitglied.
@@ -188,7 +188,7 @@ Eine Buchung hat höchstens eine Kategorie. Regeln prüfen, ob ein Feld (Verwend
 - **Beitragsübersicht** (`/dues`): Raster Mitglieder mal zwölf Monate mit Bezahlt, Teilweise, Offen, Überfällig und "—" (kein Beitrag fällig). Monate mit unbestätigtem Vorschlag tragen die Markierung "Vorschlag"; darüber steht, wie viele Zahlungen auf Ihre Prüfung warten. Ein Klick auf den Namen öffnet die Zahlungshistorie.
 - **Prognose** (`/forecast`): offene Beiträge vom Prüfungsstart bis zu einem gewählten Datum (es zählt der ganze Monat des Datums: mit 10.03. rechnet die Prognose den gesamten März mit), höchstens 50 Jahre in der Zukunft. Nur Mitgliedsbeiträge zählen, keine wiederkehrenden Ausgaben.
 - **Jahresreport** (`/reports`): Einnahmen, Ausgaben, Saldo, Diagramme (Chart.js) und Tabellen. Die Beiträge je Mitglied rechnet der Report nach Beitragsmonat, nicht nach Buchungsdatum.
-- Die Liste "Buchungen" zeigt 100 Buchungen je Seite und lässt sich nach Jahr, Kategorie, Art und Suchtext filtern.
+- Die Liste "Buchungen" zeigt 100 Umsätze je Seite mit Status (Neu, Prüfen, Verbucht), zuerst die aktive Buchungsperiode, und lässt sich nach Periode, Jahr, Status, "Wofür", Art und Suchtext filtern. "Verbuchen" öffnet je Umsatz eine Seite mit "Wofür?", Kostenstelle, Mitglied und Aufteilen.
 
 ## Backup und Wiederherstellung
 
@@ -259,6 +259,8 @@ src/kassivo/
   forecast.py          Prognose
   iban.py              IBAN-Normalisierung und Maskierung
   ingest.py            Import und Duplikaterkennung
+  remember.py          Gemerktes Konto und Kostenstelle je Absender und Richtung
+  verbuchen.py         Verbuchen: Status, Aufteilen, Merken, Aufheben
   ledger.py            Buchungskern: Kontogruppen, Konten, Kostenstellen, Buchungen, Storno
   logconfig.py         Konsolenprotokoll ohne Suchtexte (Filter für das Uvicorn-Zugriffsprotokoll)
   matching.py          Zuordnung von Umsätzen zu Mitgliedern
@@ -288,7 +290,9 @@ src/kassivo/
     reset_routes.py    Neu anfangen: Buchungen oder alles löschen
     settings_routes.py Beiträge und Prüfungsstart
     update_routes.py   Update-Seite: Opt-in, nach Updates suchen, Paket herunterladen
-    transactions_routes.py  Buchungen, Unklar, Verteilung
+    transactions_routes.py  Umsatzliste mit Status, Unklar, Verteilung
+    book_routes.py     Verbuchen-Seite: Wofür, Kostenstelle, Mitglied, Aufteilen
+    cost_centers_routes.py  Kostenstellen anlegen, umbenennen, ausblenden, löschen
     wiki_routes.py     Wiki im Programm (feste Themenliste, nur lesend)
     zuordnungen_routes.py  Gemerkte Zuordnungen: ansehen, ändern, vergessen
     templates/         HTML-Vorlagen (Jinja2)
@@ -304,7 +308,7 @@ docs/                  Entwurf und Plan
 - **Schichten:** Fachmodule (`dues.py`, `matching.py`, `ingest.py` und andere) enthalten die Regeln und kennen kein Web. Die Routen in `web/` prüfen Eingaben, rufen die Fachmodule auf und reichen das Ergebnis an die Vorlagen. Die Vorlagen stellen nur dar.
 - **Datenbank:** SQLite in einer Datei. Jede Anfrage bekommt ihre eigene Verbindung, die am Ende geschlossen wird.
 - **Geld** sind ganze Cent (Integer), nie Fließkommazahlen. Beträge werden nur zur Anzeige als Euro formatiert.
-- **Buchungen** ändert KASSIVO nie. Es setzt nur Mitglied und Kategorie und legt Verteilungen an.
+- **Umsätze** ändert KASSIVO nie. Es setzt nur das Mitglied, verbucht sie im Journal und legt Verteilungen an.
 - **Verteilungen und Vorschläge:** Eine Zahlung hat null oder mehr Verteilungszeilen (Monat und Betrag), jede im Zustand `proposed` oder `confirmed` und mit der Herkunft `auto` (KASSIVO) oder `manual` (Ihre Entscheidung). Bezahlt ist ein Monat nur durch bestätigte Zeilen. Automatische Läufe fassen nur Zahlungen ohne Zeilen oder mit reinen `auto`-Vorschlägen an.
 - **Beiträge und Mitgliedsarten** haben einen Gültigkeitsmonat. Das Soll je Monat wird beim Anzeigen aus ihnen berechnet und nicht gespeichert, deshalb bleiben alte Monate stabil, solange der Gültigkeitsmonat einer Änderung in der Zukunft liegt.
 - **Wiki:** Eine feste Tabelle in `wiki_routes.py` ordnet jedem Thema eine Vorlage zu. Aus der Anfrage wird nie ein Dateipfad gebaut.
@@ -327,7 +331,7 @@ Der Entwurf des Programms steht in `docs/superpowers/specs/2026-11-24-kassivo-de
 - Nur Datei-Import im Format camt.052.001.08. Keine Direktabfrage der Bank (FinTS, finAPI), kein C24-Adapter.
 - Ein Nutzer, ein Rechner, keine Anmeldung.
 - Einträge mit 0,00 € werden beim Import übersprungen und als Warnung gemeldet, nicht gespeichert. Mehr als ein Bericht pro Datei geht nicht.
-- Gemerkt wird nur das Mitglied, mit der IBAN als Schlüssel; Absender ohne IBAN merkt KASSIVO sich nicht. "Zahlt für mehrere" setzen Sie nur auf der Seite "Gemerkte Zuordnungen" oder mit dem Knopf im Hinweis nach einem Wechsel, nicht beim Zuordnen. Steht dieselbe IBAN bei zwei Mitgliedern im Datensatz, merkt KASSIVO sich nichts. "— keins —" ist eine Entscheidung: KASSIVO ordnet die Zahlung danach nie mehr automatisch zu (auch nicht über "Unklare automatisch zuordnen" oder "Absender merken"). Sie bleibt in "Unklar", bis Sie ein Mitglied oder eine Kategorie wählen.
+- Das Mitglied wird mit der IBAN als Schlüssel gemerkt; Absender ohne IBAN bekommen kein gemerktes Mitglied. Konto und Kostenstelle werden je Absender (IBAN, ohne IBAN der Name) und Richtung gemerkt, nicht beim Aufteilen. "Zahlt für mehrere" setzen Sie nur auf der Seite "Gemerkte Zuordnungen" oder mit dem Knopf im Hinweis nach einem Wechsel, nicht beim Zuordnen. Steht dieselbe IBAN bei zwei Mitgliedern im Datensatz, merkt KASSIVO sich nichts. "— keins —" ist eine Entscheidung: KASSIVO ordnet die Zahlung danach nie mehr automatisch zu (auch nicht über "Unklare automatisch zuordnen" oder "Absender merken"). Sie bleibt in "Unklar", bis Sie ein Mitglied wählen oder sie auf ein anderes Konto verbuchen.
 - Duplikaterkennung: Eine Buchung mit derselben Bankreferenz, aber anderem Betrag oder Datum, wird als Duplikat gezählt und mit einer Warnung gemeldet. Eine zweite gleiche Zahlung ohne Bankreferenz am selben Tag wird verworfen, wenn sie in einer späteren Datei kommt (die laufende Nummer beginnt je Datei neu, gewollt; betrifft nur Zwischenstände desselben Tages, Sparkasse-Tagesdateien tragen Bankreferenzen).
 - Import, Regeln, automatische Zuordnung und Neuverteilung laufen in einer Transaktion: Scheitert ein Schritt, speichert KASSIVO nichts und meldet "Es wurde nichts importiert". Ein erneuter Import derselben Datei legt dann alles vollständig an.
 - Barzahlungen und eigene Ausgaben lassen sich nicht von Hand buchen. Der Monat bleibt überfällig, es gibt in 1.0.0 keine Abhilfe.
@@ -335,7 +339,7 @@ Der Entwurf des Programms steht in `docs/superpowers/specs/2026-11-24-kassivo-de
 - Zwei offene Vorschläge desselben Mitglieds können denselben Monat treffen (nur der Hinweis "Monat bereits bezahlt"). Ein Austritt vor dem Eintritt wird akzeptiert. Die Textfelder der Mitglieder haben keine Längenbegrenzung.
 - Die Prognose betrachtet nur Mitgliedsbeiträge, keine wiederkehrenden Ausgaben.
 - Eine Datenbank ist eine Kasse (keine Mehrmandanten).
-- Buchungen, Mitglieder, Kategorien und Regeln lassen sich nicht löschen. Buchungen lassen sich nicht von Hand anlegen. Korrekturen laufen über Zuordnung und Verteilung.
+- Buchungen, Mitglieder, Konten mit Buchungen und Regeln lassen sich nicht löschen. Buchungen ohne Umsatz lassen sich noch nicht von Hand anlegen. Korrekturen laufen über Storno und Neubuchung ("Verbuchen", "Buchung aufheben"), Zuordnung und Verteilung.
 - Kein Knopf zum Wiederherstellen einer Sicherung. Automatisch gesichert wird nur vor einer Änderung am Datenbankformat.
 - Die Diagramme im Report brauchen JavaScript im Browser. Die Tabellen gehen immer.
 - Adresse und Port sind fest (`127.0.0.1:8000`).

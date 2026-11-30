@@ -18,7 +18,7 @@ def _sort_groups(groups) -> list[dict]:
 def _by_category(conn, ys: str) -> list[dict]:
     """Gruppen je Gegenkonto der gültigen Buchung. Je Umsatz und Gegenkonto zählt
     der Teilbetrag aus Sicht der Bank: positiv als Einnahme, negativ als Ausgabe der Gruppe.
-    Ungebuchte Umsätze bilden "Ohne Kategorie"."""
+    Ungebuchte Umsätze bilden "Nicht verbucht"."""
     span = (f"{ys}-01-01", f"{ys}-12-31")
     rows = conn.execute(
         "with part as ("
@@ -50,7 +50,7 @@ def _by_category(conn, ys: str) -> list[dict]:
         f'select {_INC}, {_EXP} from "transaction" t'
         f" where t.booking_date between ? and ? and not {ledger.BOOKED}", span,
     ).fetchone()
-    groups.append({"name": "Ohne Kategorie", "income_cents": inc, "expense_cents": exp})
+    groups.append({"name": "Nicht verbucht", "income_cents": inc, "expense_cents": exp})
     return _sort_groups(groups)
 
 

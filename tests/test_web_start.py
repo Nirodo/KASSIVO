@@ -115,7 +115,7 @@ def test_proposal_counter_matches_target(client, filled):
     assert url == "/transactions?year=all&proposed=1"
     target = _get(client, url)
     assert _count(start, "proposals") == _body_rows(target) == 1
-    assert "Buchungen: <strong>1</strong>" in target
+    assert "Umsätze: <strong>1</strong>" in target
 
 
 def test_auto_counter_matches_target(client, filled):
@@ -257,7 +257,7 @@ def test_paid_without_expected_is_explained(client, db):
 
 
 def test_unmatched_text(client, filled):
-    assert ("Zahlungseingänge ohne Mitglied (ohne Kategorie oder mit „Beiträge“), alle Jahre"
+    assert ("Zahlungseingänge ohne Mitglied (nicht verbucht oder auf „Beiträge“), alle Jahre"
             in _get(client, "/"))
 
 

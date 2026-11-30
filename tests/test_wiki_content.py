@@ -163,10 +163,11 @@ LABELS = {
                    "Verteilung aufheben",
                    "Verteilung bearbeiten", "Aktuelle Verteilung", "Beitragsstatus des Mitglieds",
                    "Monat bereits bezahlt", "Summe der Zeilen", "Die Summe passt."],
-    "kategorien": ["Regel anlegen", "Regeln anwenden", "Konto (Kategorie)",
-                   "Gesetzte Kategorien überschreiben",
-                   "Ich bestätige das Überschreiben (nur nötig beim Überschreiben)", "Setzen",
-                   "Filtern", "Ohne Kategorie", "Verwendungszweck", "Name der Gegenpartei",
+    "kategorien": ["Regel anlegen", "Regeln anwenden", "Wofür?",
+                   "Verbuchte Umsätze überschreiben",
+                   "Ich bestätige das Überschreiben (nur nötig beim Überschreiben)", "Verbuchen",
+                   "Filtern", "Nicht verbucht", "Speichern und nächster",
+                   "Für diesen Absender merken", "Buchung aufheben", "Verwendungszweck", "Name der Gegenpartei",
                    "Enthält (Pflicht)", "Mindestbetrag", "Höchstbetrag", "Priorität",
                    "Regeln auf alle Buchungen anwenden", "Regeln angewendet"],
     "beitragsuebersicht": ["Summe (bezahlt / erwartet)", "Bezahlt", "Teilweise", "Offen",
@@ -176,9 +177,9 @@ LABELS = {
                  "Ende dieses Monats", "Ende nächsten Monats", "Ende des Jahres",
                  "In 3 Monaten (Monatsende)", "Gesamt offen", "Noch fällig",
                  "Offene Beiträge im Einzelnen", "Nichts offen bis zu diesem Datum."],
-    "reports": ["Ausgaben nach Kategorie", "Einnahmen nach Kategorie",
+    "reports": ["Ausgaben nach Konto", "Einnahmen nach Konto",
                 "Einnahmen und Ausgaben je Monat", "Zahlen im Detail",
-                "Keine Buchungen in diesem Jahr.", "Einnahmen und Ausgaben je Kategorie",
+                "Keine Buchungen in diesem Jahr.", "Einnahmen und Ausgaben je Konto",
                 "Einnahmen, Ausgaben und Saldo je Monat", "Beiträge für die Beitragsmonate",
                 "Die Daten konnten nicht geladen werden.",
                 "Das Diagramm konnte nicht gezeichnet werden.",
@@ -601,8 +602,8 @@ def test_glossary_links_resolve(pages):
 
 
 @pytest.mark.parametrize("slug,words", [
-    ("zuordnung", ["Zinsen für Guthaben", "Kein Mitglied nötig", "Als erledigt kategorisieren"]),
-    ("kategorien", ["Zinsen für Guthaben", "Als erledigt kategorisieren"]),
+    ("zuordnung", ["Zinsen für Guthaben", "Kein Mitglied nötig", "Verbuchen"]),
+    ("kategorien", ["Zinsen für Guthaben", "Verbuchen"]),
     ("begriffe", ["Kein Mitglied nötig"]),
     ("faq", ["Zinsen", "Kein Mitglied nötig"]),
 ])

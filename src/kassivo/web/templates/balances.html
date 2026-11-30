@@ -14,7 +14,7 @@
 {{ ui.error_list(errors) }}
 {% if ok %}<p class="notice" role="status">{{ ok }}</p>{% endif %}
 <p class="hint page-sub">Stichtag {{ until | de_date }}{% if active %} · Periode {{ active["name"] }} ({{ active["start_date"] | de_date }} bis {{ active["end_date"] | de_date }}){% if running %}, läuft noch{% endif %}{% endif %} · <a href="/periods">Periode wechseln</a></p>
-<p>Der <strong>gebuchte Stand</strong> ist die Summe aller Buchungen auf dem Konto: Eröffnungsbestand plus verbuchte Umsätze. Der <strong>Stand laut Umsätzen</strong> ist Eröffnungsbestand plus alle importierten Umsätze bis zum Stichtag. Er entspricht dem Saldo auf dem Kontoauszug zum selben Tag, sofern keine Umsätze vor dem Datum des Eröffnungsbestands importiert sind. Weichen beide ab, sind noch Umsätze ohne Kategorie.</p>
+<p>Der <strong>gebuchte Stand</strong> ist die Summe aller Buchungen auf dem Konto: Eröffnungsbestand plus verbuchte Umsätze. Der <strong>Stand laut Umsätzen</strong> ist Eröffnungsbestand plus alle importierten Umsätze bis zum Stichtag. Er entspricht dem Saldo auf dem Kontoauszug zum selben Tag, sofern keine Umsätze vor dem Datum des Eröffnungsbestands importiert sind. Weichen beide ab, sind noch Umsätze nicht verbucht.</p>
 
 <div class="plan">
 {% for c in cards %}
@@ -32,7 +32,7 @@
   {% if c.diff_cents == 0 %}
   <p class="notice">Gebuchter Stand und Umsätze: stimmt.</p>
   {% elif c.unbooked %}
-  <p class="alert">{{ unbooked_text(c.unbooked, c.diff_cents) }}. <a href="/transactions?year=all&amp;category=none">Umsätze ohne Kategorie ansehen</a></p>
+  <p class="alert">{{ unbooked_text(c.unbooked, c.diff_cents) }}. <a href="/transactions?year=all&amp;category=none">Nicht verbuchte Umsätze ansehen</a></p>
   {% else %}
   <p class="alert">Unterschied {{ c.diff_cents | eur }}: Auf dem Konto gibt es Buchungen ohne passenden Umsatz.</p>
   {% endif %}

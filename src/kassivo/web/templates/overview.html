@@ -33,7 +33,7 @@
   <h2 id="todo-h">Heute zu tun</h2>
   <ul class="todo">
     {{ task("unmatched", o.unmatched, "/unmatched", "Unklare Zahlungen",
-            "Zahlungseingänge ohne Mitglied (ohne Kategorie oder mit „Beiträge“), alle Jahre", "Zuordnen") }}
+            "Zahlungseingänge ohne Mitglied (nicht verbucht oder auf „Beiträge“), alle Jahre", "Zuordnen") }}
     {{ task("proposals", o.proposals, "/transactions?year=all&proposed=1", "Offene Vorschläge",
             "Zahlungen, deren Verteilung auf Ihre Prüfung wartet, alle Jahre", "Prüfen") }}
     {% for y in o.overdue | reverse %}

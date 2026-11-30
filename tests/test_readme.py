@@ -72,7 +72,7 @@ def test_limits_in_readme_match_code():
     assert mb(ingest.MAX_XML_BYTES) in README
     assert mb(ingest.MAX_TOTAL_BYTES) in README
     assert str(ingest.MAX_FILES) in README
-    assert f"{transactions_routes.PAGE_SIZE} Buchungen" in README
+    assert f"{transactions_routes.PAGE_SIZE} Umsätze" in README
 
 
 def test_default_paths_in_readme_match_code():
