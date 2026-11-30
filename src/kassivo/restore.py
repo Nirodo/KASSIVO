@@ -752,11 +752,11 @@ def _copy_master(db_path: Path, part: Path, check_start: str, timeout: float) ->
                 raise RestoreError(E_KEEP)
             dst.execute("begin")
             for table in KEEP_TABLES:
-                cols = ", ".join(f'"{r[1]}"' for r in dst.execute(f'pragma table_info("{table}")'))
+                names = [r[1] for r in dst.execute(f'pragma table_info("{table}")')]
+                cols = ", ".join(f'"{n}"' for n in names)
+                marks = ", ".join("?" * len(names))
                 rows = src.execute(f'select {cols} from "{table}" order by rowid').fetchall()
-                marks = ", ".join("?" * len(rows[0])) if rows else ""
-                if rows:
-                    dst.executemany(f'insert into "{table}"({cols}) values({marks})', rows)
+                dst.executemany(f'insert into "{table}"({cols}) values({marks})', rows)
                 n = dst.execute(f'select count(*) from "{table}"').fetchone()[0]
                 if n != len(rows):
                     raise RestoreError(E_KEEP)
