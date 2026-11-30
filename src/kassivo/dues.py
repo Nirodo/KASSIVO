@@ -347,6 +347,8 @@ def _compute(conn, tx, ctx: _Ctx | None = None) -> _Plan:
     start = _start_month(ctx, member, booking_month)
     if ctx.check_start and booking_month < ctx.check_start:
         return _Plan([], outside=True)
+    if amount <= 0:  # kein Beitragsanteil: nie eine 0,00-€-Zeile speichern (#83)
+        return _Plan([])
     part = _part_paid_month(member, tx, start, booking_month)
     if part is not None:
         return _Plan([(part, amount)])  # vervollständigt (oder ergänzt) den Monat

@@ -116,3 +116,13 @@ def test_server_refuses_to_remember_donation_of_member(client, db):
     assert r.status_code == 303 and "note=booked_member" in r.headers["location"]
     assert db.execute("select count(*) from remembered_booking").fetchone()[0] == 0
     assert "Nicht gemerkt" in _text(client.get(r.headers["location"]).text)
+
+
+def test_early_error_keeps_stale_state(client, db):
+    """Re-Review N2: Nach einem frühen 422 darf das Formular keinen frischen Stand bekommen."""
+    t = tx(db, 1700)
+    old = state(db, t)
+    assert post(client, t, old, acc(db, 3100)).status_code == 303
+    r = post(client, t, old, acc(db, 3900), member_shown="1", member_id="abc")
+    assert r.status_code == 422
+    assert f'name="state" value="{old}"' in r.text

@@ -128,7 +128,7 @@ def _page(request, conn, tx, nxt: str, *, status=200, rows=None, errors=None,
         member_value=tx["member_id"] if member_value is None else member_value,
         remember_on=remember_on, member_payer=member_payer,
         history=verbuchen.history(conn, tx["id"]), errors=errors or [],
-        next_value=safe_next(nxt), state=state or _state(conn, tx),
+        next_value=safe_next(nxt), state=_state(conn, tx) if state is None else state,
     )
 
 
@@ -196,9 +196,9 @@ async def book_submit(request: Request, tx_id: int, conn=Depends(get_conn)):
     member = parse_id(member_raw) if member_raw else None
     seen = text("state")
     keep = {"rows": rows, "remember_on": remember_on,
-            "member_value": member if member_shown else None}
+            "member_value": member if member_shown else None, "state": seen}
     if action == "more":
-        return _page(request, conn, tx, nxt, extra=MORE_ROWS, more=True, state=seen, **keep)
+        return _page(request, conn, tx, nxt, extra=MORE_ROWS, more=True, **keep)
     if too_many:
         return _page(request, conn, tx, nxt, status=422, errors=["Zu viele Zeilen."], **keep)
     if tx["amount_cents"] == 0:
@@ -214,7 +214,7 @@ async def book_submit(request: Request, tx_id: int, conn=Depends(get_conn)):
     _groups, allowed, _ccs, cc_ids = _choices(conn, tx, current)
     parts, errors = verbuchen.parse_rows(tx["amount_cents"], rows, allowed, cc_ids)
     if errors:
-        return _page(request, conn, tx, nxt, status=422, errors=errors, state=seen, **keep)
+        return _page(request, conn, tx, nxt, status=422, errors=errors, **keep)
     target_member = member if member_shown else tx["member_id"]
     if seen != _state(conn, tx):
         # Doppelklick: der erste Klick hat schon genau das gespeichert, also wie Erfolg
@@ -232,7 +232,7 @@ async def book_submit(request: Request, tx_id: int, conn=Depends(get_conn)):
         if conn.in_transaction:
             conn.rollback()
         return _page(request, conn, _tx(conn, tx_id), nxt, status=422, errors=[str(e)],
-                     state=seen, **keep)
+                     **keep)
     return _done(conn, action, nxt, tx_id, more, why)
 
 

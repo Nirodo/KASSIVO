@@ -221,3 +221,14 @@ def test_balances_unchanged_by_fee_rule(ledger_conn, anna):
     t = tx(c, 5000)
     ledger.book_tx(c, t, [Part(acc(c, 3000), 1700), Part(acc(c, 3100), 3300)], source="manual")
     assert ledger.balance(c, acc(c, 1200)) == 5000
+
+
+def test_donation_after_partial_month_stores_no_zero_row(ledger_conn, anna):
+    """Re-Review N1: Beitragsanteil 0 darf keine 0,00-€-Verteilung erzeugen."""
+    c = ledger_conn
+    first = tx(c, 1000, day="2026-02-02", member=anna)
+    dues.confirm_allocations(c, first, [("2026-02", 1000)])
+    gift = tx(c, 5000, day="2026-03-02", member=anna)
+    verbuchen.save(c, gift, [Part(acc(c, 3100), 5000)], remember=False, member_id=anna)
+    dues.propose_allocations(c, gift)
+    assert allocs(c, gift) == []
