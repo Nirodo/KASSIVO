@@ -38,6 +38,7 @@ def _by_category(conn, ys: str) -> list[dict]:
     ).fetchall()
     # gleiche Namen (andere Gruppe) unterscheidbar: dann mit Nummer wie im Kontenplan
     seen = Counter(r["name"].casefold() for r in rows)
+    seen[ledger.RESERVED_NAME.casefold()] += 1  # Konto gleichen Namens: mit Nummer zeigen
     def name(r):
         if seen[r["name"].casefold()] == 1:
             return r["name"]

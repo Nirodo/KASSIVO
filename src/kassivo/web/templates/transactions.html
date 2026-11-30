@@ -12,6 +12,7 @@
 </form>
 {% endif %}
 {% if period %}<p class="hint">Nur Umsätze der Buchungsperiode {{ period["name"] }} ({{ period["start_date"] | de_date }} bis {{ period["end_date"] | de_date }}). <a href="/transactions?year=all">Alle Perioden zeigen</a></p>{% endif %}
+{% if outside %}<p class="notice" role="status">Es gibt außerhalb der aktiven Periode {{ outside }} neue oder zu prüfende Umsätze. <a href="/transactions?year=all">Alle Perioden zeigen</a></p>{% endif %}
 <form method="get" action="/transactions" class="filter" role="search">
   <div class="field"><label for="period">Buchungsperiode</label>
     <select id="period" name="period">

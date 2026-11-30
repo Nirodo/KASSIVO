@@ -120,7 +120,7 @@ def _parse_filters(params) -> tuple[dict, str | None]:
     if kind not in ("", "in", "out"):
         return f, "Art muss Einnahme, Ausgabe oder leer sein."
     if status not in ("",) + STATUSES:
-        return f, "Status muss neu, pruefen, verbucht oder leer sein."
+        return f, "Status muss neu, pruefen, verbucht, gesperrt oder leer sein."
     if proposed not in ("", "1"):
         return f, "Filter für offene Vorschläge muss 1 oder leer sein."
     if len(q) > MAX_Q:
@@ -175,7 +175,7 @@ def resolve_filters(conn, params) -> tuple[dict, sqlite3.Row | None, str | None]
     if not params.get("year", "").strip() and not f["period"]:
         active = periods.get_active(conn, date.today())
         if active is not None:
-            f["period"], f["year"] = str(active["id"]), "all"
+            f["period"], f["year"], f["default"] = str(active["id"]), "all", True
     period_row = None
     if f["period"]:
         period_row = conn.execute("select id, name, start_date, end_date from period"
@@ -238,13 +238,21 @@ async def transactions(request: Request, conn=Depends(get_conn)):
     reasons = ({r["id"]: dues.review_reason(conn, r["id"]) for r in rows}
                if f["proposed"] == "1" else {})
     checks = {r["id"]: verbuchen.reason(conn, r) for r in rows
-              if r["status"] == verbuchen.CHECK}
+              if r["status"] in (verbuchen.CHECK, verbuchen.LOCKED)}
+    outside = 0
+    if f.get("default") and period_row is not None:  # Hinweis auf Arbeit außerhalb (#83)
+        outside = conn.execute(
+            f'select count(*) from "transaction" t where {verbuchen.STATUS} in (?, ?)'
+            " and (t.booking_date < ? or t.booking_date > ?)",
+            (verbuchen.NEW, verbuchen.CHECK, period_row["start_date"],
+             period_row["end_date"])).fetchone()[0]
     return render(
         request, "transactions.html", f=f, period=period_row, rows=[_cp(r) for r in rows],
         count=count, income=income, expense=expense, cats=_cats(conn),
         counters=_counter_text(conn, rows), status_text=verbuchen.STATUS_TEXT,
         status_links=status_links, all_status_url=list_url({**f, "status": ""}),
-        checks=checks, periods=periods.list_periods(conn), members=list_members(conn),
+        checks=checks, outside=outside, periods=periods.list_periods(conn),
+        members=list_members(conn),
         reasons=reasons, remember_change=_remember_change(request, conn),
         next_url=safe_next(list_url(f, f["page"])), pages=pages,
         prev_url=list_url(f, f["page"] - 1) if f["page"] > 1 else None,

@@ -109,12 +109,13 @@ async def booking_save(request: Request, entry_id: int, check: str = Form(""),
     account = parse_id(account_id)
     cc = parse_id(cc_id) if cc_id.strip() else None
     if account is None or (cc_id.strip() and cc is None):
-        return _error(request, "Bitte ein Konto und optional eine Kostenstelle wählen.", 422)
+        return _error(request, "Bitte ein Konto und optional eine Kostenstelle wählen. "
+                      "Es wurde nichts gespeichert.", 422)
     try:
         remember.update(conn, entry_id, check, account, cc)
     except ValueError as e:
         conn.rollback()
-        return _error(request, str(e), 422)
+        return _error(request, f"{e} Es wurde nichts gespeichert.", 422)
     conn.commit()
     return RedirectResponse(with_note("/zuordnungen", "booking_remembered_saved", 0),
                             status_code=303)

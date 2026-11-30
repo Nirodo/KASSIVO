@@ -34,14 +34,14 @@ def test_status_new_and_booked(ledger_conn):
 def test_status_check_for_zero(ledger_conn):
     c = ledger_conn
     t = tx(c, 0)
-    assert status(c, t) == "pruefen" and "0,00" in verbuchen.reason(c, row(c, t))
+    assert status(c, t) == "gesperrt" and "0,00" in verbuchen.reason(c, row(c, t))
 
 
 def test_status_check_for_closed_period(ledger_conn):
     c = ledger_conn
     t = tx(c, 1700)
     c.execute("update period set status='closed', closed_at='2027-01-02T00:00:00'")
-    assert status(c, t) == "pruefen"
+    assert status(c, t) == "gesperrt"
     assert "abgeschlossen" in verbuchen.reason(c, row(c, t))
 
 
@@ -49,7 +49,7 @@ def test_status_check_before_restart_in_open_period(ledger_conn):
     c = ledger_conn
     t = tx(c, 1700, day="2026-03-01")
     c.execute("insert into settings(key, value) values('restart_month', '2026-07')")
-    assert status(c, t) == "pruefen" and "Neustart" in verbuchen.reason(c, row(c, t))
+    assert status(c, t) == "gesperrt" and "Neustart" in verbuchen.reason(c, row(c, t))
     assert status(c, tx(c, 1700, day="2026-07-01")) == "neu"
 
 

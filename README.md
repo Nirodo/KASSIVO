@@ -188,7 +188,7 @@ Eine Buchung hat höchstens eine Kategorie. Regeln prüfen, ob ein Feld (Verwend
 - **Beitragsübersicht** (`/dues`): Raster Mitglieder mal zwölf Monate mit Bezahlt, Teilweise, Offen, Überfällig und "—" (kein Beitrag fällig). Monate mit unbestätigtem Vorschlag tragen die Markierung "Vorschlag"; darüber steht, wie viele Zahlungen auf Ihre Prüfung warten. Ein Klick auf den Namen öffnet die Zahlungshistorie.
 - **Prognose** (`/forecast`): offene Beiträge vom Prüfungsstart bis zu einem gewählten Datum (es zählt der ganze Monat des Datums: mit 10.03. rechnet die Prognose den gesamten März mit), höchstens 50 Jahre in der Zukunft. Nur Mitgliedsbeiträge zählen, keine wiederkehrenden Ausgaben.
 - **Jahresreport** (`/reports`): Einnahmen, Ausgaben, Saldo, Diagramme (Chart.js) und Tabellen. Die Beiträge je Mitglied rechnet der Report nach Beitragsmonat, nicht nach Buchungsdatum.
-- Die Liste "Buchungen" zeigt 100 Umsätze je Seite mit Status (Neu, Prüfen, Verbucht), zuerst die aktive Buchungsperiode, und lässt sich nach Periode, Jahr, Status, "Wofür", Art und Suchtext filtern. "Verbuchen" öffnet je Umsatz eine Seite mit "Wofür?", Kostenstelle, Mitglied und Aufteilen.
+- Die Liste "Buchungen" zeigt 100 Umsätze je Seite mit Status (Neu, Prüfen, Verbucht, Gesperrt), zuerst die aktive Buchungsperiode, und lässt sich nach Periode, Jahr, Status, "Wofür", Art und Suchtext filtern. "Verbuchen" öffnet je Umsatz eine Seite mit "Wofür?", Kostenstelle, Mitglied und Aufteilen.
 
 ## Backup und Wiederherstellung
 

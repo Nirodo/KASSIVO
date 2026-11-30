@@ -4,13 +4,15 @@ Der Status wird aus Journal, Perioden und Neustart abgeleitet, nie gespeichert (
 Alle Regeln liegen in der Fachschicht (ledger.book_tx, ledger.lock_reason); die Oberfläche
 liest nur Eingaben. Kein commit hier: die Route committet oder rollt zurück.
 """
+import re
+
 from kassivo import ledger, matching
 from kassivo import remember as memory
 from kassivo.ledger import LedgerError, Part
 from kassivo.money import format_eur, parse_cents
 
-NEW, CHECK, BOOKED = "neu", "pruefen", "verbucht"
-STATUS_TEXT = {NEW: "Neu", CHECK: "Prüfen", BOOKED: "Verbucht"}
+NEW, CHECK, BOOKED, LOCKED = "neu", "pruefen", "verbucht", "gesperrt"
+STATUS_TEXT = {NEW: "Neu", CHECK: "Prüfen", BOOKED: "Verbucht", LOCKED: "Gesperrt"}
 MAX_ROW_CENTS = 10_000_000_000  # 100 Mio. €; Umsätze sind kleiner, schützt vor Unsinn
 
 # Feste SQL-Bausteine mit Alias t für "transaction" (nie aus Eingaben gebaut).
@@ -20,15 +22,17 @@ _BEFORE_RESTART = ("substr(t.booking_date, 1, 7) < ifnull((select value from set
                    f" where key = '{ledger.RESTART_KEY}'), '')")
 _FEES_NO_MEMBER = ("(t.amount_cents > 0 and t.member_id is null and t.no_member = 0"
                    f" and {ledger.ON_FEES})")
-STATUS = (f"(case when t.amount_cents = 0 then '{CHECK}'"
+# Gesperrt (nicht verbuchbar, nichts zu tun): 0,00 €, vor dem Neustart, abgeschlossene Periode
+STATUS = (f"(case when t.amount_cents = 0 then '{LOCKED}'"
           f" when {ledger.BOOKED} then"
           f" (case when {_FEES_NO_MEMBER} then '{CHECK}' else '{BOOKED}' end)"
-          f" when {_BEFORE_RESTART} or {_CLOSED} then '{CHECK}'"
+          f" when {_BEFORE_RESTART} or {_CLOSED} then '{LOCKED}'"
           f" else '{NEW}' end)")
 
 
 def reason(conn, tx) -> str | None:
-    """Warum ein Umsatz "Prüfen" ist, in Worten; sonst None. tx: Zeile aus "transaction"."""
+    """Warum ein Umsatz "Prüfen" oder "Gesperrt" ist, in Worten; sonst None.
+    tx: Zeile aus "transaction"."""
     if tx["amount_cents"] == 0:
         return "Betrag 0,00 €: Es gibt nichts zu verbuchen."
     if ledger.valid_posting_id(conn, tx["id"]) is not None:
@@ -47,6 +51,15 @@ def _counter_ids(conn, tx_id: int) -> list[int]:
 def _id(text) -> int | None:
     text = (text or "").strip()
     return int(text) if text.isascii() and text.isdigit() and len(text) <= 18 else None
+
+
+_DOT_DECIMAL = re.compile(r"-?[0-9]+\.[0-9]{2}", re.ASCII)
+
+
+def _comma(text: str) -> str:
+    """"12.50" (genau zwei Nachkommastellen nach einem Punkt) als 12,50 lesen. "1.250" bleibt
+    1.250,00 (Tausenderpunkt), "12.5" bleibt ungültig: nur Eindeutiges, nie über Float."""
+    return text.replace(".", ",") if _DOT_DECIMAL.fullmatch(text) else text
 
 
 def parse_rows(amount_cents: int, rows: list[dict], accounts: set[int],
@@ -82,7 +95,7 @@ def parse_rows(amount_cents: int, rows: list[dict], accounts: set[int],
         cents = None
         if amount_text:
             try:
-                cents = parse_cents(amount_text)
+                cents = parse_cents(_comma(amount_text))
             except ValueError:
                 errors.append(f"Zeile {n}: Betrag bitte im Format 12,50 angeben.")
             else:
