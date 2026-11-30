@@ -347,7 +347,8 @@ def _alloc_page(request, conn, tx, member, status=200, rows=None, errors=None, n
             pass
     return render(request, "allocate.html", status, tx=tx, member=member, rows=rows,
                   stored=stored, total=total, diff=tx["amount_cents"] - total,
-                  errors=errors or [], next_value=safe_next(nxt), cp=_cp(tx))
+                  errors=errors or [], next_value=safe_next(nxt), cp=_cp(tx),
+                  restart=dues.restart_block(conn, tx["booking_date"]))
 
 
 def _allocate_url(tx_id: int, nxt: str) -> str:

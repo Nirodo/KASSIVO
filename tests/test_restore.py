@@ -444,7 +444,7 @@ def test_roundtrip_schema_4_with_postings_and_triggers(tmp_path, target):
     c.close()
     assert manifest["postings"] == 1
     st = restore.stage_upload(out, _staging(tmp_path))
-    assert st.schema == 4 and st.summary["postings"] == 1
+    assert st.schema == dbmod.SCHEMA_VERSION and st.summary["postings"] == 1
     restore.restore(target, st.token, _staging(tmp_path), target.parent / "backups")
     c = connect(target)
     assert c.execute("select count(*) from posting").fetchone()[0] == 3

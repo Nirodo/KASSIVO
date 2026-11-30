@@ -192,7 +192,8 @@ def _form_token(html):
 def _post(client, confirm=WORD, token=None, **kw):
     if token is None:
         token = _form_token(client.get("/settings/reset").text)
-    return client.post("/settings/reset", data={"confirm": confirm, "token": token}, **kw)
+    return client.post("/settings/reset", data={"confirm": confirm, "token": token,
+                                                "mode": "alles"}, **kw)
 
 
 def test_page_shows_what_is_lost(web):
@@ -205,7 +206,7 @@ def test_page_shows_what_is_lost(web):
     t = r.text
     assert "Datenbank löschen und neu anfangen" in t
     assert re.search(r"Mitglieder</th>\s*<td[^>]*>1<", t)
-    assert re.search(r"Buchungen</th>\s*<td[^>]*>1<", t)
+    assert re.search(r"Umsätze</th>\s*<td[^>]*>1<", t)
     assert f"{d[6:]}.{d[4:6]}.{d[:4]}" in t  # Datum der letzten Sicherung
     assert "backups" in t and "IBAN" in t  # Sicherungen bleiben und enthalten Daten
     assert 'action="/settings/reset"' in t and 'name="confirm"' in t
@@ -246,7 +247,7 @@ def test_confirm_tolerates_spaces_and_decomposed_umlaut(web, confirm):
 def test_bad_token_changes_nothing(web, token):
     target, client = web
     before = target.read_bytes()
-    r = client.post("/settings/reset", data={"confirm": WORD, "token": token})
+    r = client.post("/settings/reset", data={"confirm": WORD, "token": token, "mode": "alles"})
     assert r.status_code == 422
     assert target.read_bytes() == before
 
@@ -312,7 +313,8 @@ def test_foreign_origin_blocked(web, headers):
     target, client = web
     token = _form_token(client.get("/settings/reset").text)
     before = target.read_bytes()
-    r = client.post("/settings/reset", data={"confirm": WORD, "token": token}, headers=headers)
+    r = client.post("/settings/reset", data={"confirm": WORD, "token": token, "mode": "alles"},
+                    headers=headers)
     assert r.status_code == 403
     assert target.read_bytes() == before
 

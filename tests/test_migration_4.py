@@ -89,7 +89,7 @@ def valid_rows(c, tx):
 
 def test_fresh_db_gets_start_plan_and_period(tmp_path):
     c = _open(tmp_path / "neu.db")
-    assert db.schema_version(c) == 4
+    assert db.schema_version(c) == db.SCHEMA_VERSION
     assert [r[0] for r in c.execute("select number from ledger_account order by number")] == \
         [t[0] for t in db.START_PLAN_4]
     assert [r[0] for r in c.execute("select name from period")] == ["Jahr 2026"]
@@ -421,7 +421,7 @@ def test_migration_from_v1_and_v2(tmp_path):
         c.commit()
         c.close()
         c = _open(path)
-        assert db.schema_version(c) == 4
+        assert db.schema_version(c) == db.SCHEMA_VERSION
         assert c.execute("select count(*) from posting").fetchone()[0] == 1
         c.close()
 
@@ -429,7 +429,7 @@ def test_migration_from_v1_and_v2(tmp_path):
 def test_migration_under_hardened_connection(tmp_path):
     path = _v3(tmp_path, lambda c, m: _tx(c, 1700, cat="Beiträge"))
     c = _open(path, on_open=restore.harden, backup_before_migration=False)
-    assert db.schema_version(c) == 4 and ledger.check(c) == []
+    assert db.schema_version(c) == db.SCHEMA_VERSION and ledger.check(c) == []
     c.close()
     assert not (tmp_path / "backups").exists()
 
@@ -444,5 +444,5 @@ def test_second_start_is_noop(tmp_path):
 
 
 def test_registered_with_fk_off():
-    assert db.MIGRATIONS[4] is db._migrate_to_4 and db.SCHEMA_VERSION == 4
+    assert db.MIGRATIONS[4] is db._migrate_to_4 and db.SCHEMA_VERSION >= 4
     assert db._migrate_to_4.fk_off is True
