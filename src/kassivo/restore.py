@@ -337,6 +337,8 @@ def _strict_check(c) -> dict:
     if objects != ref_objects or _details(c, tables) != ref_details:
         raise RestoreError(E_SCHEMA)
     for table, col, nullable in MONEY_COLUMNS:
+        if table not in tables:  # Aufbau gleich der Referenz; fehlt nur bei Testmigrationen
+            continue
         cond = f"typeof({col}) != 'integer'" + (f" and {col} is not null" if nullable else "")
         if c.execute(f'select count(*) from "{table}" where {cond}').fetchall()[0][0]:
             raise RestoreError(E_MONEY)

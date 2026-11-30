@@ -33,7 +33,7 @@ def test_migrate_20000_tx_fast(tmp_path, monkeypatch):
     c = db.connect(path, backup_dir=tmp_path / "backups")
     elapsed = time.perf_counter() - start
     try:
-        assert db.schema_version(c) == 4
+        assert db.schema_version(c) == db.SCHEMA_VERSION
         assert elapsed < 10, f"Migration dauerte {elapsed:.1f} s"
         assert ledger.check(c) == []
         assert c.execute("select count(*) from posting").fetchone()[0] > 10000

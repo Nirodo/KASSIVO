@@ -413,7 +413,7 @@ _m4.fk_off = True
 @pytest.fixture
 def v4(monkeypatch):
     """db.MIGRATIONS und db.SCHEMA_VERSION um die Testmigration 4 erweitert."""
-    migs = {**dbmod.MIGRATIONS, 4: _m4}
+    migs = {**{k: m for k, m in dbmod.MIGRATIONS.items() if k < 4}, 4: _m4}
     monkeypatch.setattr(dbmod, "MIGRATIONS", migs)
     monkeypatch.setattr(dbmod, "SCHEMA_VERSION", 4)
     return migs
@@ -463,7 +463,7 @@ def test_v1_v2_v3_backups_still_accepted(tmp_path, version):
 def test_trigger_from_reference_accepted(tmp_path, v4):
     data = _versioned_db(tmp_path, 4)
     st = _stage_bytes(tmp_path, data, schema=4)
-    assert st.schema == 4 and st.summary["schema"] == 4
+    assert st.schema == 4 and st.summary["schema"] == dbmod.SCHEMA_VERSION
 
 
 def test_v3_backup_migrated_to_test_v4_gets_trigger(tmp_path, v4):

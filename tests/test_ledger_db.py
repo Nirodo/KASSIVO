@@ -508,4 +508,4 @@ def test_many_postings_stay_fast(lc):
 
 def test_ledger_ddl_registered_as_migration_4():
     assert db.MIGRATIONS[4] is db._migrate_to_4
-    assert db.SCHEMA_VERSION == 4
+    assert db.SCHEMA_VERSION >= 4
