@@ -4,13 +4,14 @@
     ("Heute", [("/", "Übersicht", ["="])])]),
   ("Mitglieder", "/members", ["/members"], [
     ("Mitglieder", [("/members", "Alle Mitglieder", ["/members"]), ("/members/new", "Mitglied anlegen", [])])]),
-  ("Buchhaltung", "/transactions", ["/transactions", "/unmatched", "/auto", "/zuordnungen", "/import"], [
+  ("Buchhaltung", "/transactions", ["/transactions", "/unmatched", "/auto", "/zuordnungen", "/import", "/accounts"], [
     ("Zahlungen", [("/transactions", "Buchungen", ["/transactions"]),
                    ("/transactions?year=all&proposed=1", "Offene Vorschläge", []),
                    ("/unmatched", "Unklar", ["/unmatched"]),
                    ("/auto", "Automatisch verteilt", ["/auto"]),
                    ("/zuordnungen", "Gemerkte Zuordnungen", ["/zuordnungen"])]),
-    ("Kontoauszug", [("/import", "Import", ["/import"])])]),
+    ("Kontoauszug", [("/import", "Import", ["/import"])]),
+    ("Konten", [("/accounts", "Kontenplan", ["/accounts"])])]),
   ("Auswertung", "/dues", ["/dues", "/forecast", "/reports"], [
     ("Auswertung", [("/dues", "Beitragsraster", ["/dues"]), ("/forecast", "Prognose", ["/forecast"]),
                     ("/reports", "Reports", ["/reports"])])]),

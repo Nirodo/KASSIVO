@@ -520,7 +520,7 @@ def test_rules_page_lists_accounts_and_hint(client, db):
     assert r.status_code == 200
     assert "<title>Regeln" in r.text or "Regeln" in r.text
     assert "4000 Hauptverein" in r.text and "3000 Beiträge" in r.text
-    assert "Konten legen Sie im Kontenplan an." in r.text
+    assert 'Konten legen Sie im <a href="/accounts">Kontenplan</a> an.' in r.text
     assert "1200 Bank" not in r.text and "Barkasse" not in r.text  # nur Ertrag und Aufwand
     assert 'name="kind"' not in r.text  # kein Formular "Kategorie anlegen" mehr
 

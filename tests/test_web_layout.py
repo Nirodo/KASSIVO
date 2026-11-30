@@ -22,6 +22,7 @@ PAGES = {
     "/unmatched": ("Buchhaltung", "/unmatched"),
     "/auto": ("Buchhaltung", "/auto"),
     "/import": ("Buchhaltung", "/import"),
+    "/accounts": ("Buchhaltung", "/accounts"),
     "/zuordnungen": ("Buchhaltung", "/zuordnungen"),
     "/settings/fees": ("Einstellungen", "/settings/fees"),
     "/categories": ("Einstellungen", "/categories"),
@@ -76,8 +77,9 @@ def test_sidebar_marks_current_subpage(client, path):
 
 def test_sidebar_groups_per_area(client):
     zahl = client.get("/transactions").text
-    for href in ("/transactions", "/unmatched", "/auto", "/zuordnungen", "/import"):
+    for href in ("/transactions", "/unmatched", "/auto", "/zuordnungen", "/import", "/accounts"):
         assert f'href="{href}"' in zahl
+    assert ">Kontenplan</a>" in zahl
     ausw = client.get("/dues").text
     for href in ("/dues", "/forecast", "/reports"):
         assert f'href="{href}"' in ausw

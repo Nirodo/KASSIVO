@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Kontenplan{% endblock %}
+
+{% macro group_select(id, kind_groups, selected, with_kind) %}
+<select id="{{ id }}" name="group_id">
+  <option value="">Ohne Gruppe</option>
+  {% for g in kind_groups %}<option value="{{ g['id'] }}"{% if selected == g['id']|string %} selected{% endif %}>{% if with_kind %}{{ kind_text[g['kind']] }}: {% endif %}{{ g['name'] }}</option>{% endfor %}
+</select>
+{% endmacro %}
+
+{% macro kind_select(id, selected) %}
+<select id="{{ id }}" name="kind">
+  {% for k in kinds %}<option value="{{ k }}"{% if selected == k %} selected{% endif %}>{{ kind_text[k] }}</option>{% endfor %}
+</select>
+{% endmacro %}
+
+{% block content %}
+{{ ui.help_link("kategorien") }}
+{{ ui.error_list(errors) }}
+{% if ok %}<p class="notice" role="status">{{ ok }}</p>{% endif %}
+<p>Die Konten ersetzen ab dieser Version die Kategorien. Ertragskonten erscheinen in der Auswahl „Kategorie“ für Eingänge, Aufwandskonten für Ausgänge.</p>
+<p class="hint">KASSIVO folgt keinem amtlichen Kontenrahmen. Wie Zahlungen automatisch auf Konten kommen, legen Sie unter <a href="/categories">Regeln</a> fest.</p>
+
+<div class="plan-new">
+  <details class="card" id="neues-konto"{% if form == "create" %} open{% endif %}>
+    <summary>Konto anlegen</summary>
+    {% set v = values if form == "create" else {} %}
+    <form method="post" action="/accounts">
+      <div class="field"><label for="new-name">Name (Pflicht)</label>
+        <input id="new-name" name="name" value="{{ v.get('name', '') }}" maxlength="100" required></div>
+      <div class="field"><label for="new-kind">Art</label>{{ kind_select("new-kind", v.get('kind')) }}</div>
+      <div class="field"><label for="new-group">Gruppe (muss zur Art passen)</label>{{ group_select("new-group", groups, v.get('group_id'), true) }}</div>
+      <div class="field"><label for="new-number">Nummer (optional)</label>
+        <input id="new-number" name="number" value="{{ v.get('number', '') }}" inputmode="numeric" maxlength="5" aria-describedby="new-number-hint">
+        <p class="hint" id="new-number-hint">Nächste freie Nummern: {% for k in kinds %}{{ kind_text[k] }} {{ free[k] }}{% if not loop.last %}, {% endif %}{% endfor %}.</p></div>
+      <button type="submit">Konto anlegen</button>
+    </form>
+  </details>
+  <details class="card" id="neue-gruppe"{% if form == "group-create" %} open{% endif %}>
+    <summary>Kontogruppe anlegen</summary>
+    {% set v = values if form == "group-create" else {} %}
+    <form method="post" action="/accounts/groups">
+      <div class="field"><label for="new-group-kind">Art</label>{{ kind_select("new-group-kind", v.get('kind')) }}</div>
+      <div class="field"><label for="new-group-name">Name der Gruppe (Pflicht)</label>
+        <input id="new-group-name" name="name" value="{{ v.get('name', '') }}" maxlength="100" required></div>
+      <button type="submit">Gruppe anlegen</button>
+    </form>
+  </details>
+</div>
+
+<div class="plan">
+{% for b in blocks %}
+<section class="card" id="art-{{ b.kind }}" aria-labelledby="titel-{{ b.kind }}">
+  <h2 id="titel-{{ b.kind }}">{{ b.title }}</h2>
+  {% for s in b.sections %}
+  {% set g = s.group %}
+  <div class="plan-group">
+    <div class="plan-head">
+      <h3>{{ g["name"] if g else "Ohne Gruppe" }}</h3>
+      {% if g %}
+      {% set gform = "group-" ~ g['id'] %}
+      <details{% if form == gform %} open{% endif %}>
+        <summary>Gruppe bearbeiten<span class="sr-only">: {{ g["name"] }}</span></summary>
+        <div class="plan-edit">
+          <form method="post" action="/accounts/groups/{{ g['id'] }}" class="inline">
+            <label for="group-name-{{ g['id'] }}">Name der Gruppe</label>
+            <input id="group-name-{{ g['id'] }}" name="name" maxlength="100" required value="{{ values.get('name', g['name']) if form == gform else g['name'] }}">
+            <button type="submit">Umbenennen</button>
+          </form>
+          {% if g["accounts"] %}
+          <p class="hint">Löschen geht erst, wenn die Gruppe keine Konten mehr enthält.</p>
+          {% else %}
+          <form method="post" action="/accounts/groups/{{ g['id'] }}/delete" class="inline">
+            <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen</label>
+            <button type="submit">Gruppe löschen</button>
+          </form>
+          {% endif %}
+        </div>
+      </details>
+      {% endif %}
+    </div>
+    {% if not s.accounts %}<p class="hint">Noch keine Konten.</p>{% else %}
+    <ul class="plan-list">
+    {% for a in s.accounts %}
+    {% set aform = "account-" ~ a.id %}
+    {% set v = values if form == aform else {} %}
+    <li id="konto-{{ a.id }}"{% if a.hidden %} class="is-hidden"{% endif %}>
+      <div class="plan-row">
+        <span class="plan-name">{{ a.label }}</span>
+        {% if a.hidden %}<span class="badge">ausgeblendet</span>{% endif %}
+        {% if a.required %}<span class="badge">von KASSIVO benötigt</span>{% endif %}
+        {% if a.bank %}<span class="badge">Bankkonto {{ a.bank }}</span>{% endif %}
+        <span class="plan-used">{{ a.used }} Verwendung{{ "" if a.used == 1 else "en" }}</span>
+      </div>
+      <details{% if form == aform %} open{% endif %}>
+        <summary>Bearbeiten<span class="sr-only">: {{ a.label }}</span></summary>
+        <div class="plan-edit">
+          <form method="post" action="/accounts/{{ a.id }}" class="plan-fields">
+            <div class="field"><label for="name-{{ a.id }}">Name</label>
+              <input id="name-{{ a.id }}" name="name" maxlength="100" required value="{{ v.get('name', a.name) }}"></div>
+            <div class="field"><label for="number-{{ a.id }}">Nummer (optional)</label>
+              <input id="number-{{ a.id }}" name="number" inputmode="numeric" maxlength="5" value="{{ v.get('number', a.number if a.number is not none else '') }}"></div>
+            <div class="field"><label for="group-{{ a.id }}">Gruppe</label>{{ group_select("group-" ~ a.id, groups | selectattr("kind", "equalto", a.kind) | list, v.get('group_id', a.group_id|string), false) }}</div>
+            <button type="submit">Speichern</button>
+          </form>
+          {% if a.required %}
+          <p class="hint">{{ role_text.get(a.role, "") }}{% if a.bank %} Die Umsätze dieses Bankkontos werden hier gebucht.{% endif %} Dieses Konto lässt sich umbenennen, aber nicht ausblenden oder löschen.</p>
+          {% else %}
+          <form method="post" action="/accounts/{{ a.id }}/hidden" class="inline">
+            <input type="hidden" name="hidden" value="{{ 0 if a.hidden else 1 }}">
+            <button type="submit">{{ "Einblenden" if a.hidden else "Ausblenden" }}</button>
+          </form>
+          {% if a.used %}
+          <p class="hint">Das Konto ist benutzt und lässt sich nur ausblenden, nicht löschen.</p>
+          {% else %}
+          <form method="post" action="/accounts/{{ a.id }}/delete" class="inline">
+            <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen</label>
+            <button type="submit">Konto löschen</button>
+          </form>
+          {% endif %}
+          {% endif %}
+        </div>
+      </details>
+    </li>
+    {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+</div>
+{% endblock %}
