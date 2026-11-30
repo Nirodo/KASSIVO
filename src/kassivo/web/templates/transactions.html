@@ -11,7 +11,9 @@
   <span class="hint">Wendet die Regeln erneut auf alle offenen Vorschläge an. Bestätigte Verteilungen und rückgängig gemachte Vorschläge bleiben unverändert.</span>
 </form>
 {% endif %}
+{% if period %}<p class="hint">Nur Umsätze der Buchungsperiode {{ period["name"] }} ({{ period["start_date"] | de_date }} bis {{ period["end_date"] | de_date }}). <a href="/transactions">Filter aufheben</a></p>{% endif %}
 <form method="get" action="/transactions" class="filter" role="search">
+  {% if period %}<input type="hidden" name="period" value="{{ f.period }}">{% endif %}
   <div class="field"><label for="year">Jahr (JJJJ oder „all“)</label>
     <input id="year" name="year" value="{{ f.year }}" maxlength="4"></div>
   <div class="field"><label for="category">Kategorie</label>

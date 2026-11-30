@@ -105,18 +105,25 @@ def _remember_change(request, conn) -> dict | None:
 
 # --- Liste -------------------------------------------------------------------
 
+E_PERIOD = "Unbekannte Buchungsperiode im Filter."
+
+
 def _parse_filters(params) -> tuple[dict, str | None]:
-    year = params.get("year", "").strip() or str(date.today().year)
+    period = params.get("period", "").strip()
+    # mit Periode ohne Jahr: nur die Periodengrenzen gelten
+    year = params.get("year", "").strip() or ("all" if period else str(date.today().year))
     category = params.get("category", "").strip()
     q = params.get("q", "").strip()
     kind = params.get("kind", "").strip()
     page = params.get("page", "").strip() or "1"
     proposed = params.get("proposed", "").strip()
     f = {"year": year, "category": category, "q": q, "kind": kind, "proposed": proposed,
-         "page": 1}
+         "period": period, "page": 1}
     if year != "all" and not (re.fullmatch(r"[0-9]{4}", year)
                               and MIN_YEAR <= int(year) <= MAX_YEAR):
         return f, f"Jahr muss „all“ oder eine Zahl von {MIN_YEAR} bis {MAX_YEAR} sein."
+    if period and parse_id(period) is None:
+        return f, E_PERIOD
     if category not in ("", "none") and parse_id(category) is None:
         return f, "Ungültige Kategorie im Filter."
     if kind not in ("", "in", "out"):
@@ -137,6 +144,9 @@ def _where(f: dict) -> tuple[str, list]:
     if f["year"] != "all":
         parts.append("t.booking_date >= ? and t.booking_date < ?")
         params += [f"{int(f['year']):04d}-01-01", f"{int(f['year']) + 1:04d}-01-01"]
+    if f.get("bounds"):
+        parts.append("t.booking_date between ? and ?")
+        params += list(f["bounds"])
     if f["category"] == "none":
         parts.append("not " + ledger.BOOKED)
     elif f["category"]:
@@ -165,6 +175,13 @@ async def transactions(request: Request, conn=Depends(get_conn)):
     f, err = _parse_filters(request.query_params)
     if err:
         return _error(request, err, back="/transactions")
+    period_row = None
+    if f["period"]:
+        period_row = conn.execute("select name, start_date, end_date from period where id = ?",
+                                  (int(f["period"]),)).fetchone()
+        if period_row is None:
+            return _error(request, E_PERIOD, back="/transactions")
+        f["bounds"] = (period_row["start_date"], period_row["end_date"])
     _casefold_fn(conn)
     where, params = _where(f)
     count, income, expense = conn.execute(
@@ -177,7 +194,7 @@ async def transactions(request: Request, conn=Depends(get_conn)):
         f" left join member m on m.id = t.member_id{where}"
         " order by t.booking_date desc, t.id desc limit ? offset ?",
         params + [PAGE_SIZE, (f["page"] - 1) * PAGE_SIZE]).fetchall()
-    base = {k: f[k] for k in ("year", "category", "q", "kind", "proposed") if f[k]}
+    base = {k: f[k] for k in ("year", "category", "q", "kind", "proposed", "period") if f[k]}
 
     def page_url(p: int) -> str:
         return "/transactions?" + urlencode({**base, "page": p})
@@ -193,7 +210,7 @@ async def transactions(request: Request, conn=Depends(get_conn)):
                if f["proposed"] == "1" else {})
     cats = _cats(conn)
     return render(
-        request, "transactions.html", f=f, rows=[_cp(r) for r in rows], count=count,
+        request, "transactions.html", f=f, period=period_row, rows=[_cp(r) for r in rows], count=count,
         income=income, expense=expense, cats=cats, hidden=_hidden_counters(conn, rows, cats),
         members=list_members(conn),
         reasons=reasons, remember_change=_remember_change(request, conn),
