@@ -298,3 +298,44 @@ def test_check_unnumbered_account_uses_id(ledger_conn):
     _raw_row(c, pid, extra, acc(c, 3000), 1)
     found = ledger.check(c)
     assert any(f"Konto-ID {extra}" in f for f in found)
+
+
+# --- Ausblenden nur bei Stand 0 (Aktiv und Passiv) -----------------------------------
+
+def test_hide_rejected_with_balance(ledger_conn):
+    c = ledger_conn
+    cash = acc(c, 1000)
+    ledger.set_opening(c, cash, 1234, "2026-01-01")
+    with pytest.raises(LedgerError, match=r"Stand von 12,34 €.*0,00 €"):
+        ledger.set_account_hidden(c, cash, True)
+    ledger.set_opening(c, cash, -500, "2026-01-01")
+    with pytest.raises(LedgerError, match=r"Stand von -5,00 €"):
+        ledger.set_account_hidden(c, cash, True)
+    ledger.set_opening(c, cash, 0, "2026-01-01")  # Storno: Stand wieder 0
+    ledger.set_account_hidden(c, cash, True)
+    assert c.execute("select hidden from ledger_account where id=?", (cash,)).fetchone()[0] == 1
+    ledger.set_account_hidden(c, cash, False)  # Einblenden geht immer
+
+
+def test_hide_liability_with_balance_rejected(ledger_conn):
+    c = ledger_conn
+    loan = ledger.create_account(c, "Darlehen", "liability")
+    ledger.set_opening(c, loan, 10000, "2026-01-01")
+    with pytest.raises(LedgerError, match="Stand"):
+        ledger.set_account_hidden(c, loan, True)
+
+
+def test_hide_income_with_balance_allowed(ledger_conn):
+    c = ledger_conn
+    tx = bank_tx(c, 1700)
+    ledger.book_tx(c, tx, [Part(acc(c, 3100), 1700)], source="manual")
+    ledger.set_account_hidden(c, acc(c, 3100), True)  # Ertrag: Stand gehört zur Periode
+
+
+def test_check_finds_hidden_money_account_with_balance(ledger_conn):
+    c = ledger_conn
+    cash = acc(c, 1000)
+    ledger.set_opening(c, cash, 700, "2026-01-01")
+    assert ledger.check(c) == []
+    c.execute("update ledger_account set hidden=1 where id=?", (cash,))  # Altbestand
+    assert ledger.check(c) == ["Konto 1000: ausgeblendet, aber der Stand ist nicht 0,00 €."]

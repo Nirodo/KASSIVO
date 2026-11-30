@@ -73,7 +73,7 @@
           {% else %}
           <form method="post" action="/accounts/groups/{{ g['id'] }}/delete" class="inline">
             <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen</label>
-            <button type="submit">Gruppe löschen</button>
+            <button type="submit" class="danger">Gruppe löschen</button>
           </form>
           {% endif %}
         </div>
@@ -116,7 +116,7 @@
           {% else %}
           <form method="post" action="/accounts/{{ a.id }}/delete" class="inline">
             <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen</label>
-            <button type="submit">Konto löschen</button>
+            <button type="submit" class="danger">Konto löschen</button>
           </form>
           {% endif %}
           {% endif %}

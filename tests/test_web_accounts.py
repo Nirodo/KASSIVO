@@ -318,3 +318,23 @@ def test_foreign_origin_is_403(client, url):
 @pytest.mark.parametrize("url", ["/categories", "/wiki/kategorien"])
 def test_hints_link_to_account_plan(client, url):
     assert '<a href="/accounts">Kontenplan</a>' in client.get(url).text
+
+
+def test_delete_buttons_are_danger_not_primary(client, db):
+    ledger.create_group(db, "asset", "Leer")
+    db.commit()
+    t = client.get("/accounts").text
+    buttons = re.findall(r"<button[^>]*>(?:Konto|Gruppe) löschen</button>", t)
+    assert buttons and all('class="danger"' in b for b in buttons)
+    css = client.get("/static/style.css").text
+    assert "button.danger" in css
+
+
+def test_hide_money_account_with_balance_422(client, db):
+    cash = _id(db, "Barkasse")
+    ledger.set_opening(db, cash, 2500, "2026-01-01")
+    db.commit()
+    r = client.post(f"/accounts/{cash}/hidden", data={"hidden": "1"})
+    assert r.status_code == 422
+    assert "Stand von 25,00 €" in r.text
+    assert _acc(db, cash)["hidden"] == 0

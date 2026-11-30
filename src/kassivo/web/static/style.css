@@ -104,6 +104,9 @@ td button, td select { min-height: 1.75rem; font-size: .8125rem; padding: 0 .5re
 td button { background: var(--bg); color: var(--fg); border-color: var(--line); font-weight: 500; }
 td button:hover { background: var(--accent-soft); filter: none; }
 td select { max-width: 14rem; }
+/* Löschen: Gefahrenknopf, nicht grün (sekundär, mit Wort und Rand) */
+button.danger { background: var(--bg); color: var(--err-fg); border-color: var(--err-fg); }
+button.danger:hover { background: var(--err-bg); filter: none; }
 @media (max-width: 63.99rem) {
   button, a.button, input, select, td button, td select { min-height: 2.75rem; }
   input[type="checkbox"] { min-height: 0; }

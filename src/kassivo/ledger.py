@@ -13,6 +13,7 @@ from datetime import date, datetime
 
 from kassivo import periods
 from kassivo.iban import mask_iban
+from kassivo.money import format_eur
 
 KINDS = ("asset", "liability", "income", "expense")
 KIND_TEXT = {"asset": "Aktiv", "liability": "Passiv", "income": "Ertrag", "expense": "Aufwand"}
@@ -186,6 +187,14 @@ def set_account_hidden(conn, account_id: int, hidden: bool) -> None:
     row = _account_row(conn, account_id)
     if hidden and (row["role"] is not None or row["bank_account_id"] is not None):
         raise LedgerError("Dieses Konto braucht KASSIVO; es lässt sich nicht ausblenden.")
+    if hidden and row["kind"] in ("asset", "liability"):
+        # Ausgeblendete Konten fehlen in den Kontoständen: ihr Geld darf nicht verschwinden
+        cents = balance(conn, account_id)
+        if cents:
+            raise LedgerError(f"Das Konto hat einen Stand von {format_eur(cents)}. Ausblenden"
+                              " geht erst bei 0,00 €, sonst fehlt der Betrag in den"
+                              " Kontoständen. Stammt der Stand nur aus dem Eröffnungsbestand,"
+                              " entfernen Sie ihn unter „Kontostände“.")
     conn.execute("update ledger_account set hidden = ? where id = ?",
                  (1 if hidden else 0, account_id))
 
@@ -771,6 +780,10 @@ def _check_accounts(conn, label) -> list[str]:
                           " and (hidden <> 0 or kind <> 'asset') order by id"):
         found.append(f"{label[r[0]]}: Aktivkonto eines Bankkontos ausgeblendet oder kein"
                      " Aktivkonto.")
+    for r in conn.execute("select id from ledger_account where hidden <> 0"
+                          " and kind in ('asset', 'liability') order by id").fetchall():
+        if balance(conn, r[0]):
+            found.append(f"{label[r[0]]}: ausgeblendet, aber der Stand ist nicht 0,00 €.")
     for r in conn.execute("select a.id from ledger_account a join account_group g"
                           " on g.id = a.group_id where g.kind <> a.kind order by a.id"):
         found.append(f"{label[r[0]]}: Kontogruppe gehört zu einer anderen Kontoart.")
