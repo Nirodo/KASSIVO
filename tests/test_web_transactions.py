@@ -1000,3 +1000,22 @@ def test_category_post_foreign_origin_403(client, db):
     r = _categorize(client, tx, _zins_cat(db), headers={"origin": "https://evil.example"})
     assert r.status_code == 403
     assert _counter(db, tx) is None
+
+
+def test_apply_ledger_error_422_and_rollback(client, db, monkeypatch):
+    """Scheitert eine Buchung mitten im Anwenden, bleibt nichts davon stehen (#57)."""
+    _upload(client, [E_KIOSK, dict(E_KIOSK, purpose="Material 2", ref="R3")])
+    haupt = _cat(db, "Hauptverein")
+    t1, t2 = _tx_id(db, "Material"), _tx_id(db, "Material 2")
+    _rule(client, category_id=str(haupt))
+    real, calls = ledger.set_counter_account, []
+
+    def flaky(conn, tx_id, account_id, **kw):
+        calls.append(tx_id)
+        if len(calls) == 2:
+            raise ledger.LedgerError("Für dieses Datum gibt es keine offene Buchungsperiode.")
+        return real(conn, tx_id, account_id, **kw)
+    monkeypatch.setattr(categories.ledger, "set_counter_account", flaky)
+    r = client.post("/categories/apply", data={})
+    assert r.status_code == 422 and "keine offene Buchungsperiode" in r.text
+    assert len(calls) == 2 and _counter(db, t1) is None and _counter(db, t2) is None

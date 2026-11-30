@@ -109,6 +109,10 @@ async def categories_apply(request: Request, overwrite: str = Form(""),
     if over and confirm != "yes":
         return _page(request, conn, 422, ["Zum Überschreiben bitte ausdrücklich bestätigen."],
                      {}, "apply")
-    changed = categories.apply_rules(conn, None, overwrite=over)
+    try:
+        changed = categories.apply_rules(conn, None, overwrite=over)
+    except ValueError as e:  # LedgerError, PeriodError: deutsche Meldung ohne Personendaten
+        conn.rollback()  # alles oder nichts: keine halb angewandten Regeln
+        return _page(request, conn, 422, [str(e)], {}, "apply")
     conn.commit()
     return RedirectResponse(f"/categories?applied={changed}", status_code=303)
