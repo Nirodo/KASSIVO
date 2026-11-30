@@ -145,6 +145,7 @@ td select { max-width: 14rem; }
 
 /* Kontenplan: oben Aufwand | Ertrag, darunter Aktiv | Passiv */
 .plan, .plan-new { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; margin-bottom: 1rem; }
+.plan-new { margin-top: .75rem; }
 @media (max-width: 48rem) { .plan, .plan-new { grid-template-columns: minmax(0, 1fr); } }
 .plan > section { margin: 0; }
 .plan-new summary, .plan summary { cursor: pointer; color: var(--accent); font-weight: 600; }
