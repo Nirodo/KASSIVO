@@ -75,6 +75,9 @@ def apply_rules(conn, tx_ids: list[int] | None = None, overwrite: bool = False) 
         return 0
     closed = conn.execute("select start_date, end_date from period"
                           " where status = 'closed'").fetchall()
+    restart_row = conn.execute("select value from settings where key = ?",
+                               (ledger.RESTART_KEY,)).fetchone()
+    restart = restart_row[0] if restart_row else None
     txs = conn.execute(
         "select t.id, t.booking_date, t.amount_cents, t.purpose, t.cp_name, t.cp_iban,"
         f' {ledger.BOOKED} as booked from "transaction" t').fetchall()
@@ -87,6 +90,8 @@ def apply_rules(conn, tx_ids: list[int] | None = None, overwrite: bool = False) 
             continue
         if any(s <= tx["booking_date"] <= e for s, e in closed):
             continue
+        if restart and tx["booking_date"][:7] < restart:
+            continue  # vor dem Neustart: Geld steckt im Eröffnungsbestand (#83)
         for rule in rules:
             if _matches(rule, tx):
                 before = ledger.valid_posting_id(conn, tx["id"])

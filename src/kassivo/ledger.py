@@ -504,15 +504,40 @@ def _tx(conn, tx_id: int) -> sqlite3.Row:
     return row
 
 
+RESTART_KEY = "restart_month"  # wie dues.RESTART_KEY (Test); dues hier nicht importieren
+
+
+def lock_reason(conn, day: str) -> str | None:
+    """Warum ein Umsatz mit diesem Datum nicht verbucht werden darf, sonst None (#83).
+
+    Vor dem Neustart (#67): das Geld steckt im Eröffnungsbestand, auch wenn die Periode noch
+    offen ist (Neustart mitten im Jahr). Abgeschlossene Periode: gesperrt. Texte ohne
+    Personendaten; der Periodenname ist ein Begriff des Nutzers, kein Personendatum."""
+    day = _check_day(day)
+    row = conn.execute("select value from settings where key = ?", (RESTART_KEY,)).fetchone()
+    restart = row[0] if row else None
+    if restart and day[:7] < restart:
+        return (f"Der Umsatz liegt vor dem Neustart ({restart}). Sein Geld steckt schon im "
+                "Eröffnungsbestand; verbucht würde es doppelt zählen.")
+    period = periods.period_for(conn, day)
+    if period is not None and period["status"] != "open":
+        return (f"Der Umsatz liegt in der abgeschlossenen Buchungsperiode „{period['name']}“. "
+                "Abgeschlossene Perioden sind gesperrt.")
+    return None
+
+
 def book_tx(conn, tx_id: int, parts: list[Part], *, source: str) -> int:
     """Bucht einen Bankumsatz. Gleiche gültige Buchung: nichts schreiben. Sonst Storno der
-    gültigen Buchung und neu buchen."""
+    gültigen Buchung und neu buchen. Gesperrte Umsätze (lock_reason): LedgerError."""
     _check_source(source)
     if source == "opening":
         raise LedgerError("Unbekannte Herkunft der Buchung.")
     tx = _tx(conn, tx_id)
     if tx["amount_cents"] == 0:
         raise LedgerError("Umsätze über 0,00 € werden nicht gebucht.")
+    reason = lock_reason(conn, tx["booking_date"])
+    if reason is not None:
+        raise LedgerError(reason)
     if not parts:
         raise LedgerError("Es fehlt ein Gegenkonto.")
     if any(not _is_int(p.cents) or p.cents == 0 for p in parts):
@@ -562,8 +587,7 @@ def book_fees_if_unbooked(conn, tx_id: int) -> bool:
     tx = _tx(conn, tx_id)
     if tx["amount_cents"] <= 0 or valid_posting_id(conn, tx_id) is not None:
         return False
-    period = periods.period_for(conn, tx["booking_date"])
-    if period is not None and period["status"] != "open":
+    if lock_reason(conn, tx["booking_date"]) is not None:
         return False
     book_tx(conn, tx_id, [Part(fees_account_id(conn), tx["amount_cents"])], source="fee")
     return True
