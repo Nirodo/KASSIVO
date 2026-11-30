@@ -24,6 +24,7 @@
   <h2>Wofür?</h2>
   <form method="post" action="/transactions/{{ tx['id'] }}/book">
     <input type="hidden" name="next" value="{{ next_value }}">
+    <input type="hidden" name="state" value="{{ state }}">
     <p class="hint">Eine Zeile genügt: Betrag leer lassen, dann gilt der ganze Betrag. Zum Aufteilen mehrere Zeilen ausfüllen; die Beträge müssen zusammen {{ (tx["amount_cents"] | abs) | eur }} ergeben. Ein Minus steht für die Gegenrichtung (z. B. abgezogene Gebühr).</p>
     <div class="table-wrap">
     <table>
@@ -58,7 +59,7 @@
       <select id="member_id" name="member_id">{{ ui.member_options(members, member_value) }}</select></div>
     {% endif %}
     <p><label class="check"><input type="checkbox" name="remember" value="on"{% if remember_on %} checked{% endif %}> Für diesen Absender merken</label>
-      <span class="hint">Gilt getrennt für Eingänge und Ausgänge; die letzte Entscheidung gilt. Beim Aufteilen merkt KASSIVO nur das Mitglied. Ansehen und ändern unter <a href="/zuordnungen">Gemerkte Zuordnungen</a>.</span></p>
+      <span class="hint">Gilt getrennt für Eingänge und Ausgänge; die letzte Entscheidung gilt. Beim Aufteilen merkt KASSIVO nur das Mitglied.{% if member_payer %} <strong>Dieser Absender gehört zu einem Mitglied:</strong> Gemerkt wird hier nur „Beiträge“. Ein anderes Konto (z. B. eine Spende) gilt nur für diesen Umsatz, damit spätere Beiträge nicht auf diesem Konto landen.{% endif %} Ansehen und ändern unter <a href="/zuordnungen">Gemerkte Zuordnungen</a>.</span></p>
     <p class="actions">
       <button type="submit" name="action" value="save">Speichern</button>
       <button type="submit" name="action" value="next">Speichern und nächster</button>
@@ -72,6 +73,7 @@
   <h2>Buchung aufheben</h2>
   <form method="post" action="/transactions/{{ tx['id'] }}/unbook" class="inline">
     <input type="hidden" name="next" value="{{ next_value }}">
+    <input type="hidden" name="state" value="{{ state }}">
     <button type="submit" class="danger">Buchung aufheben</button>
     <span class="hint">KASSIVO löscht nichts: Die Buchung wird storniert, der Umsatz ist danach wieder neu.</span>
   </form>

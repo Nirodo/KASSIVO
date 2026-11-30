@@ -90,8 +90,22 @@ def _pad(rows: list[dict], extra: int, more: bool = False) -> list[dict]:
     return rows[:MAX_ROWS]
 
 
+STALE = ("Dieser Umsatz wurde inzwischen geändert (in einem anderen Fenster oder Tab). "
+         "Bitte die Seite neu laden und prüfen. Es wurde nichts gespeichert.")
+WHY_NOTE = {None: "booked", verbuchen.NOT_REMEMBERED_MEMBER: "booked_member",
+            verbuchen.NOT_REMEMBERED_SPLIT: "booked_split",
+            verbuchen.NOT_REMEMBERED_SAME: "booked_same"}
+
+
+def _state(conn, tx) -> str:
+    """Stand beim Laden (#83, I2): gültige Buchung, Mitglied, "— keins —". Ein Formular mit
+    anderem Stand stammt aus einem veralteten Fenster und speichert nichts."""
+    pid = ledger.valid_posting_id(conn, tx["id"])
+    return f"{pid or 0}:{tx['member_id'] or 0}:{1 if tx['no_member'] else 0}"
+
+
 def _page(request, conn, tx, nxt: str, *, status=200, rows=None, errors=None,
-          member_value=None, remember_on=True, extra=EXTRA_ROWS, more=False):
+          member_value=None, remember_on=None, extra=EXTRA_ROWS, more=False, state=None):
     current = verbuchen.current_parts(conn, tx["id"])
     groups, _allowed, ccs, _shown = _choices(conn, tx, current)
     booked = ledger.valid_posting_id(conn, tx["id"]) is not None
@@ -99,6 +113,9 @@ def _page(request, conn, tx, nxt: str, *, status=200, rows=None, errors=None,
     status_key = conn.execute(f'select {verbuchen.STATUS} from "transaction" t where t.id = ?',
                               (tx["id"],)).fetchone()[0]
     iban = normalize_iban(tx["cp_iban"])
+    member_payer = verbuchen.member_payer(conn, tx)
+    if remember_on is None:  # bei Mitgliedern nicht vorausgewählt (#83, C1)
+        remember_on = not member_payer
     return render(
         request, "book.html", status, tx=tx, iban=mask_iban(iban) if iban else "",
         status_key=status_key, status_text=verbuchen.STATUS_TEXT,
@@ -109,8 +126,9 @@ def _page(request, conn, tx, nxt: str, *, status=200, rows=None, errors=None,
                   more),
         members=list_members(conn) if tx["amount_cents"] > 0 else [],
         member_value=tx["member_id"] if member_value is None else member_value,
-        remember_on=remember_on, history=verbuchen.history(conn, tx["id"]),
-        errors=errors or [], next_value=safe_next(nxt),
+        remember_on=remember_on, member_payer=member_payer,
+        history=verbuchen.history(conn, tx["id"]), errors=errors or [],
+        next_value=safe_next(nxt), state=state or _state(conn, tx),
     )
 
 
@@ -176,10 +194,11 @@ async def book_submit(request: Request, tx_id: int, conn=Depends(get_conn)):
     member_shown = text("member_shown") == "1" and tx["amount_cents"] > 0
     member_raw = text("member_id").strip()
     member = parse_id(member_raw) if member_raw else None
+    seen = text("state")
     keep = {"rows": rows, "remember_on": remember_on,
             "member_value": member if member_shown else None}
     if action == "more":
-        return _page(request, conn, tx, nxt, extra=MORE_ROWS, more=True, **keep)
+        return _page(request, conn, tx, nxt, extra=MORE_ROWS, more=True, state=seen, **keep)
     if too_many:
         return _page(request, conn, tx, nxt, status=422, errors=["Zu viele Zeilen."], **keep)
     if tx["amount_cents"] == 0:
@@ -195,9 +214,16 @@ async def book_submit(request: Request, tx_id: int, conn=Depends(get_conn)):
     _groups, allowed, _ccs, cc_ids = _choices(conn, tx, current)
     parts, errors = verbuchen.parse_rows(tx["amount_cents"], rows, allowed, cc_ids)
     if errors:
-        return _page(request, conn, tx, nxt, status=422, errors=errors, **keep)
+        return _page(request, conn, tx, nxt, status=422, errors=errors, state=seen, **keep)
+    target_member = member if member_shown else tx["member_id"]
+    if seen != _state(conn, tx):
+        # Doppelklick: der erste Klick hat schon genau das gespeichert, also wie Erfolg
+        if verbuchen.same_as_current(conn, tx_id, parts) and target_member == tx["member_id"]:
+            return _done(conn, action, nxt, tx_id, 0, None)
+        return _page(request, conn, tx, nxt, status=409, errors=[STALE])
     try:
-        _pid, more = verbuchen.save(conn, tx_id, parts, remember=remember_on)
+        _pid, more, why = verbuchen.save(conn, tx_id, parts, remember=remember_on,
+                                         member_id=target_member)
         if member_shown and member != tx["member_id"]:
             matching.assign_member(conn, tx_id, member, learn=remember_on)  # committet
         else:
@@ -205,22 +231,33 @@ async def book_submit(request: Request, tx_id: int, conn=Depends(get_conn)):
     except ValueError as e:  # LedgerError und Fehler der Zuordnung: deutsch, ohne Personendaten
         if conn.in_transaction:
             conn.rollback()
-        return _page(request, conn, _tx(conn, tx_id), nxt, status=422, errors=[str(e)], **keep)
+        return _page(request, conn, _tx(conn, tx_id), nxt, status=422, errors=[str(e)],
+                     state=seen, **keep)
+    return _done(conn, action, nxt, tx_id, more, why)
+
+
+def _done(conn, action: str, nxt: str, tx_id: int, more: int, why: str | None):
+    """Weiterleitung nach dem Speichern; der Hinweis nennt weitere verbuchte Umsätze und
+    sagt, warum nichts gemerkt wurde."""
     target = safe_next(nxt)
+    code = "booked_more" if more else WHY_NOTE.get(why, "booked")
     if action == "next":
         nid = _next_new(conn, target, tx_id)
         if nid is not None:
             url = f"/transactions/{nid}/book?next={quote(target, safe='')}"
-            return RedirectResponse(with_note(url, "booked_more" if more else "booked", more),
-                                    status_code=303)
+            return RedirectResponse(with_note(url, code, more), status_code=303)
         return RedirectResponse(with_note(target, "all_booked", more), status_code=303)
-    return RedirectResponse(with_note(target, "booked_more" if more else "booked", more),
-                            status_code=303)
+    return RedirectResponse(with_note(target, code, more), status_code=303)
 
 
 @router.post("/transactions/{tx_id:int}/unbook")
-async def unbook(request: Request, tx_id: int, next: str = Form(""), conn=Depends(get_conn)):
+async def unbook(request: Request, tx_id: int, next: str = Form(""), state: str = Form(""),
+                 conn=Depends(get_conn)):
     tx = _tx(conn, tx_id)
+    if state != _state(conn, tx):
+        if ledger.valid_posting_id(conn, tx_id) is None:  # Doppelklick: schon aufgehoben
+            return RedirectResponse(with_note(safe_next(next), "unbooked", 0), status_code=303)
+        return _page(request, conn, tx, next, status=409, errors=[STALE])
     try:
         verbuchen.unbook(conn, tx_id)
     except ValueError as e:

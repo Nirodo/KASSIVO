@@ -59,8 +59,20 @@ def counters(db, t):
     return ledger.counter_accounts(db, [t]).get(t)
 
 
+def state(db, t):
+    """Stand wie beim Laden der Seite (#83, I2)."""
+    r = db.execute('select member_id, no_member from "transaction" where id=?', (t,)).fetchone()
+    pid = ledger.valid_posting_id(db, t)
+    return f"{pid or 0}:{r[0] or 0}:{1 if r[1] else 0}" if r else ""
+
+
 def book(client, t, data, nxt="/transactions?year=all"):
-    return client.post(f"/transactions/{t}/book", data={"next": nxt, **data})
+    db = connect(client.app.state.db_path)
+    try:
+        seen = state(db, t)
+    finally:
+        db.close()
+    return client.post(f"/transactions/{t}/book", data={"next": nxt, "state": seen, **data})
 
 
 # --- Liste --------------------------------------------------------------------------------
@@ -182,7 +194,8 @@ def test_change_is_storno_and_new(client, db):
 def test_unbook(client, db):
     t = tx(db, 1700)
     book(client, t, {"account_0": str(acc(db, 3100)), "action": "save"})
-    r = client.post(f"/transactions/{t}/unbook", data={"next": "/transactions?year=all"})
+    r = client.post(f"/transactions/{t}/unbook", data={"next": "/transactions?year=all",
+                                                   "state": state(db, t)})
     assert r.status_code == 303 and valid(db, t) is None
 
 

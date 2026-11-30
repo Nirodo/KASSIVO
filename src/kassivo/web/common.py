@@ -125,6 +125,11 @@ _NOTES = {
     "booked": "Verbucht.",
     "booked_more": "Verbucht. {n} weitere neue Umsätze desselben Absenders wurden nach dem"
                    " Gemerkten verbucht.",
+    "booked_member": "Verbucht. Nicht gemerkt: Der Absender gehört zu einem Mitglied. Bei"
+                     " Mitgliedern merkt KASSIVO nur „Beiträge“, damit spätere Beiträge"
+                     " richtig zählen.",
+    "booked_split": "Verbucht. Beim Aufteilen merkt KASSIVO kein Konto.",
+    "booked_same": "Unverändert gespeichert. Gemerktes bleibt, wie es ist.",
     "all_booked": "Verbucht. In dieser Liste gibt es keine neuen Umsätze mehr.",
     "unbooked": "Buchung aufgehoben (storniert). Der Umsatz ist wieder neu.",
     "cc_saved": "Kostenstelle gespeichert.",
