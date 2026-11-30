@@ -89,10 +89,27 @@ def _dump(path):
         c.close()
 
 
+# Kategorien überführt Migration 4 in Konten und Buchungen; das prüft test_migration_4.
+_NOT_COMPARED = {"category", "category_rule", "account_group", "ledger_account", "cost_center",
+                 "period", "posting", "posting_row", "posting_rule"}
+
+
 def _rows(path):
-    d = _dump(path)
-    d.pop("__master__")
-    return d
+    """Zeilen der Tabellen aus Schema 1 ohne Kategorien, ohne "transaction".category_id und
+    ohne die Einstellung active_period (Migration 4)."""
+    c = sqlite3.connect(path)
+    try:
+        d = {}
+        for t in _tables(c):
+            if t in _NOT_COMPARED:
+                continue
+            cols = [r[1] for r in c.execute(f'pragma table_info("{t}")') if r[1] != "category_id"]
+            sql = ", ".join(f'"{x}"' for x in cols)
+            d[t] = c.execute(f'select {sql} from "{t}" order by rowid').fetchall()
+        d["settings"] = [r for r in d.get("settings", []) if r[0] != "active_period"]
+        return d
+    finally:
+        c.close()
 
 
 def _raw_version(path):
@@ -122,8 +139,9 @@ def _seed_rows(c):
         c.execute("insert into category(name, kind) values(?,?)", (name, kind))
 
 
-def _sample_rows(c):
-    """Füllt alle Tabellen (Stammdaten müssen schon da sein)."""
+def _sample_rows(c, categories=True):
+    """Füllt alle Tabellen (Stammdaten müssen schon da sein). categories=False: aktuelles
+    Schema ohne Kategorien."""
     c.execute("insert into member(name, iban, street, zip, city, eintritt, fee_start) values("
               "'Erika Muster', 'DE00TEST1', 'Musterweg 1', '12345', 'Musterstadt', "
               "'2020-01', '2020-01')")
@@ -133,16 +151,19 @@ def _sample_rows(c):
     c.execute("insert into member_type_history(member_id, type_id, valid_from) "
               "values(2, 2, '2021-06')")
     c.execute("insert into fee_rate(type_id, cents, valid_from) values(1, 1850, '2026-01')")
-    c.execute("insert into category_rule(category_id, field, contains, priority, min_cents) "
-              "values(1, 'purpose', 'Beitrag', 5, 100)")
+    if categories:
+        c.execute("insert into category_rule(category_id, field, contains, priority, min_cents)"
+                  " values(1, 'purpose', 'Beitrag', 5, 100)")
     c.execute("insert into settings(key, value) values('pruefungsstart', '2026-01')")
     c.execute("insert into account(iban, label) values('DE00KONTO', 'Kasse')")
     c.execute("insert into import_batch(filename, imported_at, new_count, dup_count) "
               "values('erfunden.xml', '2026-03-05T10:00:00', 2, 1)")
     c.execute(
         'insert into "transaction"(account_id, booking_date, value_date, amount_cents, bank_ref, '
-        "cp_name, cp_iban, purpose, dedupe_key, category_id, member_id, batch_id) values("
-        "1,'2026-03-01','2026-03-02',1700,'REF1','Erika Muster','DE00TEST1','Beitrag','k1',1,1,1)")
+        "cp_name, cp_iban, purpose, dedupe_key, member_id, batch_id) values("
+        "1,'2026-03-01','2026-03-02',1700,'REF1','Erika Muster','DE00TEST1','Beitrag','k1',1,1)")
+    if categories:
+        c.execute('update "transaction" set category_id = 1 where id = 1')
     c.execute(
         'insert into "transaction"(account_id, booking_date, amount_cents, dedupe_key, batch_id) '
         "values(1,'2026-03-02',-2550,'k2',1)")
@@ -178,7 +199,7 @@ def _current_db(path):
     """Datenbank im aktuellen Schema mit Beispieldaten."""
     connect(path).close()
     c = sqlite3.connect(path)
-    _sample_rows(c)
+    _sample_rows(c, categories=False)
     c.commit()
     c.close()
 
@@ -249,7 +270,8 @@ def test_fresh_file_db(tmp_path):
 def test_fresh_memory_db():
     c = connect(":memory:")
     assert schema_version(c) == SCHEMA_VERSION
-    assert c.execute("select count(*) from category").fetchone()[0] == 3
+    assert "category" not in _tables(c)
+    assert c.execute("select count(*) from ledger_account").fetchone()[0] == 10
     c.close()
 
 
@@ -270,7 +292,7 @@ def test_legacy_db_stamped_then_migrated_with_backup(tmp_path):
     assert _raw_version(p) == 0
     before = _rows(p)
     connect(p).close()
-    assert _raw_version(p) == SCHEMA_VERSION == 3
+    assert _raw_version(p) == SCHEMA_VERSION == 4
     assert _rows(p) == _as_current(before)
     names = _backups(p)
     assert len(names) == 1
@@ -278,7 +300,7 @@ def test_legacy_db_stamped_then_migrated_with_backup(tmp_path):
     assert _raw_version(bk) == 1 and _rows(bk) == before
     after = _dump(p)
     connect(p).close()
-    assert _dump(p) == after and _raw_version(p) == 3
+    assert _dump(p) == after and _raw_version(p) == 4
     assert len(_backups(p)) == 1
 
 
@@ -742,7 +764,17 @@ def test_migration_2_adds_source_with_data(tmp_path):
 
 
 def test_migrations_registered():
-    assert SCHEMA_VERSION == 3 and set(MIGRATIONS) == {2, 3}
+    assert SCHEMA_VERSION == 4 and set(MIGRATIONS) == {2, 3, 4}
+
+
+def test_fresh_db_schema_4(tmp_path):
+    c = connect(tmp_path / "k.db")
+    assert schema_version(c) == 4
+    tables = set(_tables(c))
+    assert {"ledger_account", "posting", "posting_row", "posting_rule", "period"} <= tables
+    assert not {"category", "category_rule"} & tables
+    assert "category_id" not in [r[1] for r in c.execute('pragma table_info("transaction")')]
+    c.close()
 
 
 # --- Migration 3: transaction.no_member (#6) ---
@@ -759,7 +791,7 @@ def test_migration_3_adds_no_member_with_data(tmp_path):
     assert _raw_version(p) == 2
     before = _dump(p)
     rows_before = _rows(p)
-    c = connect(p)
+    c = connect(p, migrations={2: MIGRATIONS[2], 3: MIGRATIONS[3]})
     assert schema_version(c) == 3
     assert [tuple(r) for r in c.execute(
         'select id, member_id, no_member from "transaction" order by id')] == [
@@ -788,3 +820,203 @@ def test_migration_3_idempotent_on_second_start(tmp_path):
     after = _dump(p)
     connect(p).close()
     assert _dump(p) == after and len(_backups(p)) == 1
+
+
+# --- Schritte mit ausgeschalteten Fremdschlüsseln (fk_off, #57) ---
+
+def _fk_pragma(c):
+    return c.execute("pragma foreign_keys").fetchone()[0]
+
+
+def _rebuild_account(conn):
+    """Baut account neu (mit Spalte note), auf die "transaction" verweist."""
+    conn.execute("create table account_new(id integer primary key, iban text not null unique,"
+                 " label text, note text)")
+    conn.execute("insert into account_new(id, iban, label) select id, iban, label from account")
+    conn.execute("drop table account")
+    conn.execute("alter table account_new rename to account")
+
+
+_rebuild_account.fk_off = True
+
+
+def _spy_fk_on_close(monkeypatch, path):
+    """Merkt pragma foreign_keys der Hauptverbindung von connect(path) vor dem Schließen.
+
+    Hauptverbindung ist die erste Verbindung zu path; Sicherungen öffnen eigene."""
+    seen = []
+    made = []
+    orig_close = sqlite3.Connection.close
+    target = str(path)
+
+    class Spy(sqlite3.Connection):
+        def close(self):
+            if made and self is made[0]:
+                seen.append(self.execute("pragma foreign_keys").fetchone()[0])
+            orig_close(self)
+
+    real = sqlite3.connect
+
+    def spy_connect(*a, **k):
+        if a and str(a[0]) == target:
+            c = real(*a, factory=Spy, **k)
+            made.append(c)
+            return c
+        return real(*a, **k)
+
+    monkeypatch.setattr(dbmod.sqlite3, "connect", spy_connect)
+    return seen
+
+
+def test_fk_off_step_can_rebuild_referenced_table(tmp_path):
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    before = _rows(p)
+    c = connect(p, migrations={2: _rebuild_account})
+    assert schema_version(c) == 2
+    assert _fk_pragma(c) == 1
+    c.close()
+    after = _rows(p)
+    assert after["account"] == [tuple(r) + (None,) for r in before["account"]]
+    after.pop("account")
+    before.pop("account")
+    assert after == before
+
+
+def test_fk_off_step_with_violation_rolls_back(tmp_path):
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    before = _dump(p)
+
+    def orphan(conn):
+        conn.execute("insert into allocation(tx_id, member_id, month, cents, status)"
+                     " values(999, 1, '2026-05', 100, 'confirmed')")
+
+    orphan.fk_off = True
+    with pytest.raises(MigrationError) as ei:
+        connect(p, migrations={2: orphan})
+    msg = str(ei.value)
+    assert "Schema 2" in msg and "Fremdschlüssel" in msg
+    assert "999" not in msg
+    assert _raw_version(p) == 1
+    assert _dump(p) == before
+
+
+def test_fk_off_step_restores_pragma_after_violation(tmp_path, monkeypatch):
+    """Nach dem Fehler ist foreign_keys auf der Verbindung wieder an (vor dem Schließen)."""
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    seen = _spy_fk_on_close(monkeypatch, p)
+
+    def orphan(conn):
+        conn.execute("insert into allocation(tx_id, member_id, month, cents, status)"
+                     " values(999, 1, '2026-05', 100, 'confirmed')")
+
+    orphan.fk_off = True
+    with pytest.raises(MigrationError):
+        connect(p, migrations={2: orphan})
+    assert seen == [1]
+
+
+def test_fk_off_step_exception_restores_fk_pragma(tmp_path, monkeypatch):
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    seen = _spy_fk_on_close(monkeypatch, p)
+    inside = []
+
+    def boom(conn):
+        inside.append(_fk_pragma(conn))
+        raise RuntimeError("kaputt")
+
+    boom.fk_off = True
+    with pytest.raises(MigrationError):
+        connect(p, migrations={2: boom})
+    assert inside == [0]
+    assert seen == [1]
+    assert _raw_version(p) == 1
+
+
+def test_fk_off_step_after_backup_takes_one_backup(tmp_path):
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    c = connect(p, migrations={2: _rebuild_account})
+    c.close()
+    assert len(_backups(p)) == 1
+    assert _raw_version(p.parent / "backups" / _backups(p)[0]) == 1
+
+
+def test_fk_off_step_mixed_with_normal_steps(tmp_path):
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    seen = []
+
+    def m3(conn):
+        seen.append(_fk_pragma(conn))
+        _add_note(conn)
+
+    c = connect(p, migrations={2: _rebuild_account, 3: m3})
+    assert schema_version(c) == 3 and seen == [1] and _fk_pragma(c) == 1
+    c.close()
+    assert len(_backups(p)) == 1
+
+
+def test_fk_off_parallel_instance_skips(tmp_path, monkeypatch):
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    runs = []
+
+    def times100(conn):
+        runs.append(1)
+        conn.execute("update allocation set cents = cents * 100")
+
+    times100.fk_off = True
+    migs = {2: times100}
+    _race(monkeypatch, lambda: connect(p, migrations=migs).close())
+    c = connect(p, migrations=migs)
+    assert schema_version(c) == 2 and _fk_pragma(c) == 1
+    assert [r[0] for r in c.execute("select cents from allocation order by id")] == [170000, 0]
+    c.close()
+    assert runs == [1]
+    assert len(_backups(p)) == 1
+
+
+def test_normal_step_keeps_fk_on(tmp_path):
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    seen = []
+
+    def m2(conn):
+        seen.append(_fk_pragma(conn))
+
+    connect(p, migrations={2: m2}).close()
+    assert seen == [1]
+
+
+def test_migration_comment_mentions_fk_off():
+    src = importlib.import_module("kassivo.db").__file__
+    text = open(src, encoding="utf-8").read()
+    assert "Tabellen neu aufbauen nur in einem Schritt mit `fk_off = True`." in text
+
+
+def test_fk_check_lists_tables_only(tmp_path):
+    c = connect(tmp_path / "k.db")
+    assert dbmod._fk_check(c) == []
+    c.execute("pragma foreign_keys = OFF")
+    c.execute("insert into allocation(tx_id, member_id, month, cents, status)"
+              " values(77, 88, '2026-05', 100, 'confirmed')")
+    assert dbmod._fk_check(c) == ["allocation"]
+    c.rollback()
+    c.close()
+
+
+def test_negative_user_version_rejected_untouched(tmp_path):
+    """KASSIVO schreibt nie eine negative Version; solche Dateien sind fremd."""
+    p = tmp_path / "k.db"
+    _v1_db(p)
+    c = sqlite3.connect(p)
+    c.execute("pragma user_version = -1")
+    c.close()
+    before = _hash(p)
+    with pytest.raises(InvalidDatabaseError):
+        connect(p)
+    assert _hash(p) == before and _backups(p) == []

@@ -1,5 +1,6 @@
 """Gemeinsame Helfer der Web-Schicht: Templates, DB pro Anfrage, Eingabeprüfung."""
 import re
+import sqlite3
 from datetime import date
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from kassivo import periods
 from kassivo.db import connect
 from kassivo.ingest import mask_iban
 from kassivo.money import format_eur
@@ -180,9 +182,46 @@ def with_note(url: str, code: str, n: int, m: int | None = None, **extra: int) -
 
 templates.env.globals["page_note"] = page_note
 
+
+def de_date(iso: str) -> str:
+    """JJJJ-MM-TT als TT.MM.JJJJ; anderes unverändert."""
+    if isinstance(iso, str) and _DATE_RE.fullmatch(iso):
+        return f"{iso[8:10]}.{iso[5:7]}.{iso[:4]}"
+    return iso
+
+
+templates.env.filters["de_date"] = de_date
+
+
+def active_period(request: Request) -> str | None:
+    """Name der aktiven Periode für die Kopfzeile des Bereichs Buchhaltung.
+
+    Eigene Verbindung nur lesend (mode=ro): keine Migration, kein Schreiben. Fehlt die
+    Tabelle (ältere Datenbank) oder ist die Datei nicht lesbar, zeigt die Seite nichts."""
+    path = getattr(request.app.state, "db_path", None)
+    if path is None or str(path) == ":memory:":
+        return None
+    try:
+        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True,
+                               timeout=0.2)
+    except sqlite3.Error:
+        return None
+    try:
+        conn.row_factory = sqlite3.Row
+        row = periods.get_active(conn, date.today())
+        return row["name"] if row is not None else None
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+templates.env.globals["active_period"] = active_period
+
 MAX_ID = 2**63 - 1
 MAX_CENTS = 10_000_000
-_NEXT_RE = re.compile(r"/(transactions|unmatched|dues)([/?][!-~]*)?", re.ASCII)
+_NEXT_RE = re.compile(r"/(transactions|unmatched|dues|accounts|periods|balances)([/?][!-~]*)?",
+                      re.ASCII)
 
 
 def check_id(value: int) -> int:
@@ -202,7 +241,8 @@ def parse_id(text: str) -> int | None:
 
 
 def safe_next(text: str | None, default: str = "/transactions") -> str:
-    """Nur lokale Pfade unter /transactions, /unmatched oder /dues, nie ein Schema oder //."""
+    """Nur lokale Pfade unter /transactions, /unmatched, /dues, /accounts, /periods oder
+    /balances, nie ein Schema oder //."""
     if text and _NEXT_RE.fullmatch(text) and "\\" not in text:
         return text
     return default

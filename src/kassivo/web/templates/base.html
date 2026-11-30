@@ -23,6 +23,7 @@
   <div class="content">
     {% if nav.ns.area %}<details class="subnav"><summary>{{ nav.ns.area[0] }}: Bereichsmenü</summary>{{ nav.groups() }}</details>{% endif %}
     <main id="main" class="page">
+      {% if nav.ns.area and nav.ns.area[0] == "Buchhaltung" %}{% set ap = active_period(request) %}{% if ap %}<p class="period-bar">Periode: <a href="/periods">{{ ap }}</a></p>{% endif %}{% endif %}
       <h1>{% block heading %}{{ self.title() }}{% endblock %}</h1>
       {% if remember_change %}{% set rc = remember_change %}
       <div class="notice" role="status">

@@ -1,7 +1,57 @@
-"""Jahresauswertung (nur lesend). Beträge in Cent."""
+"""Jahresauswertung (nur lesend). Beträge in Cent. Gruppen nach Gegenkonten (Journal)."""
+
+from collections import Counter
+
+from kassivo import ledger
 
 _INC = "coalesce(sum(case when t.amount_cents > 0 then t.amount_cents end), 0)"
 _EXP = "coalesce(sum(case when t.amount_cents < 0 then -t.amount_cents end), 0)"
+
+
+def _sort_groups(groups) -> list[dict]:
+    return sorted(
+        (g for g in groups if g["income_cents"] > 0 or g["expense_cents"] > 0),
+        key=lambda c: (-(c["income_cents"] + c["expense_cents"]), c["name"].casefold()),
+    )
+
+
+def _by_category(conn, ys: str) -> list[dict]:
+    """Gruppen je Gegenkonto der gültigen Buchung. Je Umsatz und Gegenkonto zählt
+    der Teilbetrag aus Sicht der Bank: positiv als Einnahme, negativ als Ausgabe der Gruppe.
+    Ungebuchte Umsätze bilden "Ohne Kategorie"."""
+    span = (f"{ys}-01-01", f"{ys}-12-31")
+    rows = conn.execute(
+        "with part as ("
+        "  select t.id as tx,"
+        "   case when w.debit_account_id = b.id then w.credit_account_id"
+        "        else w.debit_account_id end as counter,"
+        "   sum(case when w.debit_account_id = b.id then w.cents else -w.cents end) as s"
+        '  from "transaction" t join posting p on p.tx_id = t.id'
+        "  join posting_row w on w.posting_id = p.id"
+        "  join ledger_account b on b.bank_account_id = t.account_id"
+        "  where t.booking_date between ? and ?"
+        f"   and {ledger.VALID} and b.id in (w.debit_account_id, w.credit_account_id)"
+        "  group by t.id, counter)"
+        " select a.id, a.number, a.name, coalesce(sum(case when part.s > 0 then part.s end), 0) as inc,"
+        "  coalesce(sum(case when part.s < 0 then -part.s end), 0) as exp"
+        " from part join ledger_account a on a.id = part.counter group by a.id", span,
+    ).fetchall()
+    # gleiche Namen (andere Gruppe) unterscheidbar: dann mit Nummer wie im Kontenplan
+    seen = Counter(r["name"].casefold() for r in rows)
+    def name(r):
+        if seen[r["name"].casefold()] == 1:
+            return r["name"]
+        if r["number"] is None:
+            return f"{r['name']} ({ledger.ref(None, r['id'])})"
+        return ledger.account_label(r)
+    groups = [{"name": name(r), "income_cents": r["inc"], "expense_cents": r["exp"]}
+              for r in rows]
+    inc, exp = conn.execute(
+        f'select {_INC}, {_EXP} from "transaction" t'
+        f" where t.booking_date between ? and ? and not {ledger.BOOKED}", span,
+    ).fetchone()
+    groups.append({"name": "Ohne Kategorie", "income_cents": inc, "expense_cents": exp})
+    return _sort_groups(groups)
 
 
 def year_summary(conn, year: int) -> dict:
@@ -14,20 +64,7 @@ def year_summary(conn, year: int) -> dict:
         " where substr(t.booking_date, 1, 4) = ?", (ys,),
     ).fetchone()
 
-    rows = conn.execute(
-        f"select coalesce(c.name, 'Ohne Kategorie') as name,"
-        f" {_INC} as inc, {_EXP} as exp"
-        ' from "transaction" t left join category c on c.id = t.category_id'
-        " where substr(t.booking_date, 1, 4) = ?"
-        " group by t.category_id", (ys,),
-    ).fetchall()
-    by_category = sorted(
-        (
-            {"name": r["name"], "income_cents": r["inc"], "expense_cents": r["exp"]}
-            for r in rows if r["inc"] > 0 or r["exp"] > 0
-        ),
-        key=lambda c: (-(c["income_cents"] + c["expense_cents"]), c["name"].casefold()),
-    )
+    by_category = _by_category(conn, ys)
 
     months = {
         r["m"]: (r["inc"], r["exp"])

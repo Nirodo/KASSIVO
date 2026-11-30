@@ -9,7 +9,7 @@ zählt; /dues zeigt immer nur ein Jahr).
 """
 from datetime import date
 
-from kassivo import dues, matching
+from kassivo import dues, ledger, matching
 from kassivo.members import list_members
 from kassivo.months import month_of
 from kassivo.reports import year_summary
@@ -19,6 +19,18 @@ def month_totals(grid: list[dict], index: int) -> dict:
     """Fußzeile des Beitragsrasters für den Monat index (0 = Januar)."""
     return {"expected": sum(r["months"][index].expected for r in grid),
             "paid": sum(r["months"][index].paid for r in grid)}
+
+
+def money_totals(items: list[dict]) -> dict:
+    """Summen über ledger.money_accounts (Startseite und /balances). "Laut Umsätzen" zählt
+    Konten ohne Bankkonto (Barkasse) mit ihrem gebuchten Stand, damit der Unterschied
+    genau die Summe der Unterschiede der Bankkonten ist."""
+    booked = sum(i["booked_cents"] for i in items)
+    statement = sum(i.get("statement_cents", i["booked_cents"]) for i in items)
+    return {"booked_cents": booked, "statement_cents": statement,
+            "diff_cents": statement - booked,
+            "unbooked": sum(i.get("unbooked", 0) for i in items),
+            "has_bank": any("statement_cents" in i for i in items)}
 
 
 def _first_year(conn, members, today: date, min_year: int) -> int:
@@ -70,4 +82,5 @@ def overview(conn, today: date, min_year: int = 1900) -> dict:
         "overdue": overdue,
         "month": month,
         "year": year_summary(conn, today.year),
+        "money": money_totals(ledger.money_accounts(conn, today.isoformat())),
     }

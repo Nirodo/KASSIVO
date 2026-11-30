@@ -104,6 +104,9 @@ td button, td select { min-height: 1.75rem; font-size: .8125rem; padding: 0 .5re
 td button { background: var(--bg); color: var(--fg); border-color: var(--line); font-weight: 500; }
 td button:hover { background: var(--accent-soft); filter: none; }
 td select { max-width: 14rem; }
+/* Löschen: Gefahrenknopf, nicht grün (sekundär, mit Wort und Rand) */
+button.danger { background: var(--bg); color: var(--err-fg); border-color: var(--err-fg); }
+button.danger:hover { background: var(--err-bg); filter: none; }
 @media (max-width: 63.99rem) {
   button, a.button, input, select, td button, td select { min-height: 2.75rem; }
   input[type="checkbox"] { min-height: 0; }
@@ -142,6 +145,38 @@ td select { max-width: 14rem; }
 .pills { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
 .pills li { padding: .125rem .625rem; border-radius: 999px; border: 1px solid var(--line); }
 .card dl.sums dd { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Kontenplan: oben Aufwand | Ertrag, darunter Aktiv | Passiv */
+.plan, .plan-new { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; margin-bottom: 1rem; }
+.plan-new { margin-top: .75rem; }
+@media (max-width: 48rem) { .plan, .plan-new { grid-template-columns: minmax(0, 1fr); } }
+.plan > section { margin: 0; }
+.plan-new summary, .plan summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.plan-new form { margin-top: .75rem; }
+.plan-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 1rem;
+  margin-top: 1rem; border-bottom: 1px solid var(--line); }
+.plan-head h3 { margin: 0; }
+.plan-head details[open] { flex-basis: 100%; }
+.plan-head summary, .plan-list summary { font-size: .875rem; padding: .25rem 0; }
+.plan-list { list-style: none; margin: 0; padding: 0; }
+.plan-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 1rem;
+  padding: .25rem 0; border-bottom: 1px solid var(--line-soft); }
+.plan-list li:last-child { border-bottom: 0; }
+.plan-list li > details[open] { flex-basis: 100%; }
+.period-list li { display: block; }
+.period-list .plan-row + .plan-row { margin-top: .25rem; }
+.plan-row { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; min-width: 0; }
+.plan-name { font-weight: 600; }
+.plan-used { color: var(--muted); font-size: .875rem; }
+.badge { font-size: .75rem; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 999px; }
+.badge-strong { font-weight: 700; border-color: var(--accent); color: var(--accent); }
+.period-bar { margin: 0 0 .25rem; font-size: .875rem; color: var(--muted); }
+.plan-list li.is-hidden .plan-name { color: var(--muted); font-weight: 400; }
+.plan-edit { background: var(--panel); border-radius: var(--radius); padding: .75rem; margin: .25rem 0 .5rem; }
+.plan-edit form { margin-bottom: .5rem; }
+.plan-fields { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: end; }
+.plan-fields .field { margin: 0; flex: 1 1 10rem; }
+@media (max-width: 63.99rem) { .plan summary, .plan-new summary { min-height: 2.75rem; padding: .625rem 0; } }
 
 /* Listenkarte: Tabellen scrollen im eigenen Rahmen */
 .table-wrap { overflow-x: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }

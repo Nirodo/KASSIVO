@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Buchungsperioden{% endblock %}
+
+{% block content %}
+{{ ui.error_list(errors) }}
+{% if ok %}<p class="notice" role="status">{{ ok }}</p>{% endif %}
+<p>Jede Buchung liegt in genau einer Buchungsperiode. Standard ist das Kalenderjahr („Jahr 2026“). Ein abweichendes Vereinsjahr legen Sie hier selbst an.</p>
+<p class="hint">Die aktive Periode bestimmt, welchen Stichtag die <a href="/balances">Kontostände</a> zeigen. Die Liste der Buchungen filtern Sie mit „Buchungen dieser Periode“.</p>
+
+<div class="plan-new">
+  <details class="card" id="neue-periode"{% if form == "create" %} open{% endif %}>
+    <summary>Periode anlegen</summary>
+    {% set v = values if form == "create" else suggest %}
+    <form method="post" action="/periods">
+      <div class="field"><label for="new-name">Name (Pflicht)</label>
+        <input id="new-name" name="name" value="{{ v.get('name', '') }}" maxlength="60" required></div>
+      <div class="field"><label for="new-start">Von</label>
+        <input id="new-start" name="start" type="date" value="{{ v.get('start', '') }}" required></div>
+      <div class="field"><label for="new-end">Bis</label>
+        <input id="new-end" name="end" type="date" value="{{ v.get('end', '') }}" required></div>
+      <p class="hint">Vorschlag: der nächste Zeitraum gleicher Länge nach der letzten Periode.</p>
+      <button type="submit">Periode anlegen</button>
+    </form>
+  </details>
+</div>
+
+<section class="card" aria-labelledby="titel-perioden">
+  <h2 id="titel-perioden">Perioden</h2>
+  {% if not rows %}<p class="hint">Noch keine Perioden. Der Import legt das passende Kalenderjahr selbst an.</p>{% else %}
+  <ul class="plan-list period-list">
+  {% for p in rows %}
+  {% set pform = "period-" ~ p.id %}
+  {% set v = values if form == pform else {} %}
+  <li id="periode-{{ p.id }}">
+    <div class="plan-row">
+      <span class="plan-name">{{ p.name }}</span>
+      <span>{{ p.start_date | de_date }} bis {{ p.end_date | de_date }}</span>
+      <span class="badge">{{ "offen" if p.status == "open" else "abgeschlossen" }}</span>
+      {% if p.id == active_id %}<span class="badge badge-strong">aktiv</span>{% endif %}
+      <span class="plan-used">{{ p.postings }} Buchung{{ "" if p.postings == 1 else "en" }}</span>
+    </div>
+    <div class="plan-row">
+      <a href="/transactions?period={{ p.id }}">Buchungen dieser Periode</a>
+      {% if p.id != active_id %}
+      <form method="post" action="/periods/active" class="inline">
+        <input type="hidden" name="period_id" value="{{ p.id }}">
+        <button type="submit">Aktiv setzen<span class="sr-only">: {{ p.name }}</span></button>
+      </form>
+      {% endif %}
+    </div>
+    {% if p.status == "open" %}<p class="hint">Abschließen kommt mit einer späteren Version.</p>{% endif %}
+    <details{% if form == pform %} open{% endif %}>
+      <summary>Bearbeiten<span class="sr-only">: {{ p.name }}</span></summary>
+      <div class="plan-edit">
+        <form method="post" action="/periods/{{ p.id }}" class="plan-fields">
+          <div class="field"><label for="name-{{ p.id }}">Name</label>
+            <input id="name-{{ p.id }}" name="name" maxlength="60" required value="{{ v.get('name', p.name) }}"></div>
+          <div class="field"><label for="start-{{ p.id }}">Von</label>
+            <input id="start-{{ p.id }}" name="start" type="date" required value="{{ v.get('start', p.start_date) }}"></div>
+          <div class="field"><label for="end-{{ p.id }}">Bis</label>
+            <input id="end-{{ p.id }}" name="end" type="date" required value="{{ v.get('end', p.end_date) }}"></div>
+          <button type="submit">Speichern</button>
+        </form>
+        <p class="hint">Die Grenzen lassen sich nur ändern, solange keine Buchung herausfällt.</p>
+        {% if p.postings %}
+        <p class="hint">Die Periode enthält Buchungen und lässt sich nicht löschen.</p>
+        {% else %}
+        <form method="post" action="/periods/{{ p.id }}/delete" class="inline">
+          <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen</label>
+          <button type="submit" class="danger">Periode löschen</button>
+        </form>
+        {% endif %}
+      </div>
+    </details>
+  </li>
+  {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endblock %}

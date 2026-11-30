@@ -257,20 +257,25 @@ src/kassivo/
   dues.py              Beitragsprüfung, automatische Verteilung und Vorschläge
   fees.py              Beiträge mit Gültigkeitsmonat
   forecast.py          Prognose
-  iban.py              IBAN-Normalisierung
+  iban.py              IBAN-Normalisierung und Maskierung
   ingest.py            Import und Duplikaterkennung
+  ledger.py            Buchungskern: Kontogruppen, Konten, Kostenstellen, Buchungen, Storno
   logconfig.py         Konsolenprotokoll ohne Suchtexte (Filter für das Uvicorn-Zugriffsprotokoll)
   matching.py          Zuordnung von Umsätzen zu Mitgliedern
   members.py           Mitglieder und Mitgliedsarten
   money.py             Geldbeträge (ganze Cent)
   months.py            Monatsrechnung
   overview.py          Zahlen der Startseite (nur lesend)
+  periods.py           Buchungsperioden (Standard Kalenderjahr), aktive Periode
   reports.py           Jahresreport
   settings.py          Ort der Datenbank (Standardordner, KASSIVO_DB, Cloud-Warnung)
   update.py            Update: Release prüfen, Paket laden und prüfen, installieren (update.bat)
   update_recover.py    Journal und Wiederherstellung eines abgebrochenen Updates (nur Standardbibliothek)
   web/                 Weboberfläche
     app.py             App-Fabrik, Host-, Origin- und Sec-Fetch-Site-Prüfung, Sicherheits-Header, Fehlerseiten
+    accounts_routes.py Kontenplan: Konten und Kontogruppen
+    periods_routes.py  Buchungsperioden, aktive Periode
+    balances_routes.py Kontostände der Geldkonten, Eröffnungsbestand
     auto_routes.py     Automatisch verteilt, Rückgängig, offene Vorschläge neu verteilen
     common.py          Gemeinsame Helfer: Vorlagen, DB je Anfrage, Eingabeprüfung
     backup_routes.py   Backup-Seite, Export und Einspielen
