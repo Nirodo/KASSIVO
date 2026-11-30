@@ -4,7 +4,7 @@ Der Status wird aus Journal, Perioden und Neustart abgeleitet, nie gespeichert (
 Alle Regeln liegen in der Fachschicht (ledger.book_tx, ledger.lock_reason); die Oberfläche
 liest nur Eingaben. Kein commit hier: die Route committet oder rollt zurück.
 """
-from kassivo import ledger
+from kassivo import ledger, matching
 from kassivo import remember as memory
 from kassivo.ledger import LedgerError, Part
 from kassivo.money import format_eur, parse_cents
@@ -119,23 +119,54 @@ def _same_key_new(conn, tx) -> list[int]:
         if memory.key_of(r["cp_iban"], r["cp_name"]) == key]
 
 
-def save(conn, tx_id: int, parts: list[Part], *, remember: bool) -> tuple[int, int]:
+NOT_REMEMBERED_MEMBER = "member"  # Eingang eines Mitglieds, Konto nicht "Beiträge"
+NOT_REMEMBERED_SPLIT = "split"    # Aufteilung: kein Konto zu merken
+NOT_REMEMBERED_SAME = "same"      # unverändert gespeichert: Gemerktes bleibt
+
+
+def member_payer(conn, tx, member_id: int | None = None) -> bool:
+    """Eingang eines (möglichen) Mitglieds: Mitglied gewählt oder zugeordnet, IBAN in der
+    Mitgliederzuordnung bekannt (auch mehrdeutig) oder Name eines Mitglieds ohne IBAN."""
+    if tx["amount_cents"] <= 0:
+        return False
+    if member_id is not None:
+        return True
+    return matching.is_member_payer(tx, matching.known_payers(conn))
+
+
+def save(conn, tx_id: int, parts: list[Part], *, remember: bool,
+         member_id: int | None = None) -> tuple[int, int, str | None]:
     """Verbucht (gleiche Buchung: nichts schreiben; andere: Storno und neu). Merkt bei einer
     Zeile Konto und Kostenstelle und verbucht weitere neue Umsätze desselben Absenders.
-    Rückgabe: (gültige Buchung, Zahl weiterer verbuchter Umsätze). Ohne commit."""
-    tx = conn.execute('select id, booking_date, amount_cents, cp_iban, cp_name'
+
+    Nicht gemerkt wird (#83, C1): bei Aufteilung, bei unveränderter Buchung (dann auch keine
+    weiteren Umsätze) und bei Eingängen von Mitgliedern auf ein anderes Konto als
+    "Beiträge" (sonst landeten spätere Beiträge z. B. auf "Spenden"). member_id: das
+    Mitglied, das der Umsatz nach dem Speichern hat.
+    Rückgabe: (gültige Buchung, Zahl weiterer verbuchter Umsätze, Grund für "nicht
+    gemerkt" oder None). Ohne commit."""
+    tx = conn.execute('select id, booking_date, amount_cents, cp_iban, cp_name, member_id'
                       ' from "transaction" where id = ?', (tx_id,)).fetchone()
     if tx is None:
         raise LedgerError("Den Umsatz gibt es nicht.")
     lock = ledger.lock_reason(conn, tx["booking_date"])
     if lock is not None:
         raise LedgerError(lock)
+    before = ledger.valid_posting_id(conn, tx_id)
     pid = ledger.book_tx(conn, tx_id, parts, source="manual")
+    if not remember:
+        return pid, 0, None
+    if pid == before:
+        return pid, 0, NOT_REMEMBERED_SAME
+    if len(parts) != 1:
+        return pid, 0, NOT_REMEMBERED_SPLIT
+    if parts[0].account_id != ledger.fees_account_id(conn) and member_payer(
+            conn, tx, member_id if member_id is not None else tx["member_id"]):
+        return pid, 0, NOT_REMEMBERED_MEMBER
     more = 0
-    if remember and len(parts) == 1:
-        if _learn(conn, tx_id, parts[0]):
-            more = _apply(conn, _same_key_new(conn, tx))
-    return pid, more
+    if _learn(conn, tx_id, parts[0]):
+        more = _apply(conn, _same_key_new(conn, tx))
+    return pid, more, None
 
 
 def _learn(conn, tx_id: int, part: Part) -> bool:
@@ -166,6 +197,19 @@ def current_parts(conn, tx_id: int) -> list[dict]:
         signed, other = (cents, credit) if debit == bank else (-cents, debit)
         out.append({"account_id": other, "cents": sign * signed, "cost_center_id": cc})
     return out
+
+
+def same_as_current(conn, tx_id: int, parts: list[Part]) -> bool:
+    """True, wenn die gültige Buchung genau diese Teile hat (Doppelklick erkennen)."""
+    amount = conn.execute('select amount_cents from "transaction" where id = ?',
+                          (tx_id,)).fetchone()
+    if amount is None:
+        return False
+    sign = 1 if amount[0] > 0 else -1
+    now = sorted((p["account_id"], sign * p["cents"], p["cost_center_id"] or 0)
+                 for p in current_parts(conn, tx_id))
+    want = sorted((p.account_id, p.cents, p.cost_center_id or 0) for p in parts)
+    return bool(now) and now == want
 
 
 def history(conn, tx_id: int) -> list[dict]:

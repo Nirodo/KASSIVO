@@ -133,7 +133,7 @@ def test_save_books_and_remembers(ledger_conn):
     c = ledger_conn
     t = tx(c, 1700)
     other = tx(c, 2500)
-    pid, more = verbuchen.save(c, t, [Part(acc(c, 3100), 1700)], remember=True)
+    pid, more, _why = verbuchen.save(c, t, [Part(acc(c, 3100), 1700)], remember=True)
     assert valid_count(c, t) == 1 and more == 1 and valid_count(c, other) == 1
     assert c.execute("select account_id from remembered_booking").fetchone()[0] == acc(c, 3100)
 
@@ -158,8 +158,8 @@ def test_save_split_does_not_change_remembered(ledger_conn):
 def test_save_twice_same_is_one_posting(ledger_conn):
     c = ledger_conn
     t = tx(c, 1700)
-    p1, _ = verbuchen.save(c, t, [Part(acc(c, 3100), 1700)], remember=True)
-    p2, _ = verbuchen.save(c, t, [Part(acc(c, 3100), 1700)], remember=True)
+    p1, _, _ = verbuchen.save(c, t, [Part(acc(c, 3100), 1700)], remember=True)
+    p2, _, _ = verbuchen.save(c, t, [Part(acc(c, 3100), 1700)], remember=True)
     assert p1 == p2 and count(c, "posting") == 1
 
 

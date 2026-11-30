@@ -57,7 +57,7 @@ def test_spende_of_member_is_not_remembered(ledger_conn, anna):
     t = tx(c, 5000, member=anna)
     _pid, more, blocked = verbuchen.save(c, t, [Part(acc(c, 3100), 5000)], remember=True,
                                          member_id=anna)
-    assert blocked and "Mitglied" in blocked and more == 0
+    assert blocked == verbuchen.NOT_REMEMBERED_MEMBER and more == 0
     assert remembered(c) == []
 
 

@@ -9,7 +9,7 @@ import hashlib
 import hmac
 import sqlite3
 
-from kassivo import ledger
+from kassivo import ledger, matching
 from kassivo.iban import mask_iban, normalize_iban
 
 MAX_KEY = 200
@@ -85,15 +85,18 @@ def lookup(conn, tx) -> sqlite3.Row | None:
 
 def apply(conn, tx_ids, *, source: str) -> int:
     """Verbucht ungebuchte, nicht gesperrte Umsätze nach dem Gemerkten. Gemerktes auf einem
-    ausgeblendeten Konto ruht; eine ausgeblendete Kostenstelle entfällt. Rückgabe: Zahl
+    ausgeblendeten Konto ruht; eine ausgeblendete Kostenstelle entfällt. Eingänge von
+    Mitgliedern (auch bekannte oder mehrdeutige IBAN) bucht es nur auf "Beiträge". Rückgabe: Zahl
     neuer Buchungen. Ohne commit."""
     ids = sorted(set(tx_ids))
     booked = 0
+    known = matching.known_payers(conn)
+    fees = ledger.fees_account_id(conn)
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
         marks = ",".join("?" * len(chunk))
         rows = conn.execute(
-            "select t.id, t.booking_date, t.amount_cents, t.cp_iban, t.cp_name,"
+            "select t.id, t.booking_date, t.amount_cents, t.cp_iban, t.cp_name, t.member_id,"
             f' {ledger.BOOKED} as booked from "transaction" t where t.id in ({marks})'
             " order by t.booking_date, t.id", chunk).fetchall()
         for tx in rows:
@@ -104,6 +107,8 @@ def apply(conn, tx_ids, *, source: str) -> int:
             entry = lookup(conn, tx)
             if entry is None or entry["account_hidden"]:
                 continue
+            if entry["account_id"] != fees and matching.is_member_payer(tx, known):
+                continue  # Beitragslogik hat Vorrang (#83, C1)
             cc = entry["cost_center_id"] if not entry["cc_hidden"] else None
             try:
                 ledger.book_tx(conn, tx["id"], [ledger.Part(entry["account_id"],

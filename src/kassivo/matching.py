@@ -226,6 +226,29 @@ def _iban_lookup(conn) -> dict[str, int | None]:
 _NEEDS_MEMBER = "(not " + ledger.BOOKED + " or " + ledger.ON_FEES + ")"
 
 
+def known_payers(conn) -> tuple[set[str], set[str]]:
+    """(IBANs, Namen) von Absendern, die die Mitgliederzuordnung kennt (#83, C1): jede IBAN
+    aus Gemerktem und Stammdaten, auch mehrdeutige ("zahlt für mehrere"), und die Namen
+    der Mitglieder (Leerraum zusammengefasst, casefold) für Absender ohne IBAN."""
+    names = {" ".join(r["name"].split()).casefold()
+             for r in conn.execute("select name from member") if r["name"]}
+    return set(_iban_lookup(conn)), names
+
+
+def is_member_payer(tx, known: tuple[set[str], set[str]]) -> bool:
+    """Eingang, der einem Mitglied gehört oder gehören könnte (#83, C1). Dann hat die
+    Beitragslogik Vorrang: kein Gemerktes und keine Regel bucht ihn auf ein anderes Konto
+    als "Beiträge". tx: Zeile mit amount_cents, member_id, cp_iban, cp_name."""
+    if tx["amount_cents"] <= 0:
+        return False
+    if tx["member_id"] is not None:
+        return True
+    iban = normalize_iban(tx["cp_iban"])
+    if iban:
+        return iban in known[0]
+    return " ".join((tx["cp_name"] or "").split()).casefold() in known[1]
+
+
 def iban_is_ambiguous(conn, iban: str | None) -> bool:
     """True, wenn auto_assign die IBAN als mehrdeutig überspringt."""
     iban = normalize_iban(iban)
