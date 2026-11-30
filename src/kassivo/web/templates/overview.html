@@ -49,6 +49,22 @@
   </ul>
 </section>
 
+{% set k = o.money %}
+<section class="card" aria-labelledby="money-h">
+  <h2 id="money-h">Kontostand</h2>
+  <dl class="sums">
+    <div><dt>Gebuchter Stand</dt><dd><span data-money="booked">{{ k.booked_cents | eur }}</span>{% if k.booked_cents < 0 %} <strong>(überzogen)</strong>{% endif %}</dd></div>
+    {% if k.has_bank %}<div><dt>Laut Umsätzen</dt><dd><span data-money="statement">{{ k.statement_cents | eur }}</span>{% if k.statement_cents < 0 %} <strong>(überzogen)</strong>{% endif %}</dd></div>{% endif %}
+  </dl>
+  {% if k.has_bank %}
+  {% if k.diff_cents == 0 %}<p>Gebuchter Stand und Umsätze: stimmt.</p>
+  {% elif k.unbooked %}<p>{{ k.unbooked }} {{ "Umsatz" if k.unbooked == 1 else "Umsätze" }} noch nicht verbucht (Unterschied {{ k.diff_cents | eur }}).</p>
+  {% else %}<p>Unterschied {{ k.diff_cents | eur }}: Buchungen ohne passenden Umsatz.</p>{% endif %}
+  {% endif %}
+  <p class="hint">Stand heute, alle sichtbaren Geldkonten. Mit dem Kontoauszug vergleichen Sie „laut Umsätzen“.</p>
+  <p><a href="/balances">Kontostände ansehen</a></p>
+</section>
+
 {% set m = o.month %}
 <section class="card" aria-labelledby="month-h">
   <h2 id="month-h">Beiträge {{ month_name }} {{ year }}</h2>

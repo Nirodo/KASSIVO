@@ -275,6 +275,7 @@ src/kassivo/
     app.py             App-Fabrik, Host-, Origin- und Sec-Fetch-Site-Prüfung, Sicherheits-Header, Fehlerseiten
     accounts_routes.py Kontenplan: Konten und Kontogruppen
     periods_routes.py  Buchungsperioden, aktive Periode
+    balances_routes.py Kontostände der Geldkonten, Eröffnungsbestand
     auto_routes.py     Automatisch verteilt, Rückgängig, offene Vorschläge neu verteilen
     common.py          Gemeinsame Helfer: Vorlagen, DB je Anfrage, Eingabeprüfung
     backup_routes.py   Backup-Seite, Export und Einspielen

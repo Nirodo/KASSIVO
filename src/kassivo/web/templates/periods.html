@@ -28,7 +28,7 @@
 <section class="card" aria-labelledby="titel-perioden">
   <h2 id="titel-perioden">Perioden</h2>
   {% if not rows %}<p class="hint">Noch keine Perioden. Der Import legt das passende Kalenderjahr selbst an.</p>{% else %}
-  <ul class="plan-list">
+  <ul class="plan-list period-list">
   {% for p in rows %}
   {% set pform = "period-" ~ p.id %}
   {% set v = values if form == pform else {} %}

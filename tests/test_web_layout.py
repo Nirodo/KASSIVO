@@ -24,6 +24,7 @@ PAGES = {
     "/import": ("Buchhaltung", "/import"),
     "/accounts": ("Buchhaltung", "/accounts"),
     "/periods": ("Buchhaltung", "/periods"),
+    "/balances": ("Buchhaltung", "/balances"),
     "/zuordnungen": ("Buchhaltung", "/zuordnungen"),
     "/settings/fees": ("Einstellungen", "/settings/fees"),
     "/categories": ("Einstellungen", "/categories"),

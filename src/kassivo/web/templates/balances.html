@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Kontostände{% endblock %}
+
+{% macro amount(cents, key=none) -%}
+<span{% if key %} data-money="{{ key }}"{% endif %}>{{ cents | eur }}</span>{% if cents < 0 %} <strong>(überzogen)</strong>{% endif %}
+{%- endmacro %}
+
+{% macro unbooked_text(n, diff) -%}
+{{ n }} {{ "Umsatz" if n == 1 else "Umsätze" }} noch nicht verbucht (Unterschied {{ diff | eur }})
+{%- endmacro %}
+
+{% block content %}
+{{ ui.error_list(errors) }}
+{% if ok %}<p class="notice" role="status">{{ ok }}</p>{% endif %}
+<p class="hint page-sub">Stichtag {{ until | de_date }}{% if active %} · Periode {{ active["name"] }} ({{ active["start_date"] | de_date }} bis {{ active["end_date"] | de_date }}){% if running %}, läuft noch{% endif %}{% endif %} · <a href="/periods">Periode wechseln</a></p>
+<p>Der <strong>gebuchte Stand</strong> ist die Summe aller Buchungen auf dem Konto: Eröffnungsbestand plus verbuchte Umsätze. Der <strong>Stand laut Umsätzen</strong> ist Eröffnungsbestand plus alle importierten Umsätze bis zum Stichtag. Er entspricht dem Saldo auf dem Kontoauszug zum selben Tag. Weichen beide ab, sind noch Umsätze ohne Kategorie.</p>
+
+<div class="plan">
+{% for c in cards %}
+<section class="card" id="konto-{{ c.id }}" aria-labelledby="titel-{{ c.id }}">
+  <h2 id="titel-{{ c.id }}">{{ c.label }}</h2>
+  {% if c.bank %}<p><span class="badge">Bankkonto {{ c.bank }}</span></p>{% endif %}
+  <dl class="sums">
+    {% set one = cards | length == 1 %}
+    <div><dt>Gebuchter Stand</dt><dd>{{ amount(c.booked_cents, "booked" if one else none) }}</dd></div>
+    {% if c.statement_cents is defined %}
+    <div><dt>Stand laut Umsätzen</dt><dd>{{ amount(c.statement_cents, "statement" if one else none) }}</dd></div>
+    {% endif %}
+  </dl>
+  {% if c.statement_cents is defined %}
+  {% if c.diff_cents == 0 %}
+  <p class="notice">Gebuchter Stand und Umsätze: stimmt.</p>
+  {% elif c.unbooked %}
+  <p class="alert">{{ unbooked_text(c.unbooked, c.diff_cents) }}. <a href="/transactions?year=all&amp;category=none">Umsätze ohne Kategorie ansehen</a></p>
+  {% else %}
+  <p class="alert">Unterschied {{ c.diff_cents | eur }}: Auf dem Konto gibt es Buchungen ohne passenden Umsatz.</p>
+  {% endif %}
+  {% endif %}
+  {% if c.at_end is not none and c.at_end != c.booked_cents %}
+  <p class="hint">Am Periodenende ({{ end | de_date }}) gebucht: {{ c.at_end | eur }} (enthält spätere Buchungen).</p>
+  {% endif %}
+
+  <h3>Eröffnungsbestand</h3>
+  {% if c.opening_day %}
+  <p>{{ amount(c.opening_cents) }} am {{ c.opening_day | de_date }}</p>
+  {% if c.before_opening %}
+  <p class="alert">{{ c.before_opening }} {{ "Umsatz liegt" if c.before_opening == 1 else "Umsätze liegen" }} vor dem Datum des Eröffnungsbestands und {{ "zählt" if c.before_opening == 1 else "zählen" }} trotzdem mit. Ist der Eröffnungsbestand der Kontostand an diesem Tag, {{ "ist dieser Umsatz" if c.before_opening == 1 else "sind diese Umsätze" }} doppelt enthalten (zum Beispiel Testdaten).</p>
+  {% endif %}
+  {% else %}
+  <p>{{ 0 | eur }}. Noch kein Eröffnungsbestand: Eröffnungsbestand eintragen, wenn das Konto beim Start in KASSIVO schon Geld hatte.</p>
+  {% endif %}
+  {% set oform = "opening-" ~ c.id %}
+  {% set v = values if form == oform else {} %}
+  <details{% if form == oform %} open{% endif %}>
+    <summary>{{ "Eröffnungsbestand ändern" if c.opening_day else "Eröffnungsbestand eintragen" }}<span class="sr-only">: {{ c.label }}</span></summary>
+    <div class="plan-edit">
+      <form method="post" action="/balances/{{ c.id }}/opening" class="plan-fields">
+        <div class="field"><label for="amount-{{ c.id }}">Betrag in €</label>
+          <input id="amount-{{ c.id }}" name="amount" inputmode="decimal" maxlength="20" value="{{ v.get('amount', c.amount_input) }}" aria-describedby="amount-hint-{{ c.id }}"></div>
+        <div class="field"><label for="day-{{ c.id }}">Datum</label>
+          <input id="day-{{ c.id }}" name="day" type="date" value="{{ v.get('day', c.day_input) }}"></div>
+        <button type="submit">Speichern</button>
+      </form>
+      <p class="hint" id="amount-hint-{{ c.id }}">Kontostand zu Beginn dieses Tages, zum Beispiel 1.234,56. Überzogen: mit Minus, zum Beispiel -12,50. Leer oder 0 entfernt den Eröffnungsbestand. Das Datum muss in einer offenen Buchungsperiode liegen. Eine Änderung storniert den alten Eintrag und bucht neu.</p>
+    </div>
+  </details>
+</section>
+{% endfor %}
+</div>
+
+{% if cards | length > 1 %}
+<section class="card" aria-labelledby="titel-summe">
+  <h2 id="titel-summe">Alle Geldkonten zusammen</h2>
+  <dl class="sums">
+    <div><dt>Gebuchter Stand</dt><dd>{{ amount(total.booked_cents, "booked") }}</dd></div>
+    {% if total.has_bank %}<div><dt>Stand laut Umsätzen</dt><dd>{{ amount(total.statement_cents, "statement") }}</dd></div>{% endif %}
+  </dl>
+</section>
+{% endif %}
+{% if not cards %}<p class="hint">Es gibt kein sichtbares Aktivkonto. Legen Sie eines im <a href="/accounts">Kontenplan</a> an.</p>{% endif %}
+{% endblock %}

@@ -163,6 +163,8 @@ button.danger:hover { background: var(--err-bg); filter: none; }
   padding: .25rem 0; border-bottom: 1px solid var(--line-soft); }
 .plan-list li:last-child { border-bottom: 0; }
 .plan-list li > details[open] { flex-basis: 100%; }
+.period-list li { display: block; }
+.period-list .plan-row + .plan-row { margin-top: .25rem; }
 .plan-row { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; min-width: 0; }
 .plan-name { font-weight: 600; }
 .plan-used { color: var(--muted); font-size: .875rem; }
