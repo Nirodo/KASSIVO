@@ -132,6 +132,7 @@ def harden(conn: sqlite3.Connection) -> None:
         conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
         conn.setconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA, False)
     conn.execute("pragma trusted_schema = OFF")
+    conn.execute("pragma recursive_triggers = ON")  # Schutztrigger auch bei REPLACE
 
 
 def _open(path: Path) -> sqlite3.Connection:

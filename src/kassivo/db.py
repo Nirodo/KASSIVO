@@ -162,7 +162,8 @@ create table ledger_account(
   role text unique check(role in ('bank_default','fees','equity')),
   bank_account_id integer unique references account(id),
   check(bank_account_id is null or kind = 'asset'),
-  check(role is null or hidden = 0));
+  check(role is null or hidden = 0),
+  check(bank_account_id is null or hidden = 0));
 create table cost_center(
   id integer primary key,
   name text not null unique check(length(trim(name)) between 1 and 100),
@@ -314,6 +315,21 @@ begin select raise(abort, 'Die Zuordnung zum Bankkonto lässt sich nicht ändern
 create trigger ledger_account_keep before delete on ledger_account
 when old.role is not null or old.bank_account_id is not null
 begin select raise(abort, 'Dieses Konto braucht KASSIVO.'); end;
+-- Rolle fest: KASSIVO erkennt seine Konten nur daran (Umbenennen bleibt erlaubt)
+create trigger ledger_account_role_fixed before update of role on ledger_account
+when new.role is not old.role
+begin select raise(abort, 'Die Rolle eines Kontos lässt sich nicht ändern.'); end;
+-- gebuchter Umsatz (auch storniert): Betrag und Bankkonto fest, kein Löschen. Das Löschen
+-- greift auch bei INSERT OR REPLACE (PRAGMA recursive_triggers = ON in connect)
+create trigger transaction_booked_fixed before update of amount_cents, account_id
+  on "transaction"
+when (new.amount_cents is not old.amount_cents or new.account_id is not old.account_id)
+ and exists (select 1 from posting where tx_id = old.id)
+begin select raise(abort, 'Ein gebuchter Umsatz lässt sich in Betrag und Konto nicht ändern.');
+end;
+create trigger transaction_booked_keep before delete on "transaction"
+when exists (select 1 from posting where tx_id = old.id)
+begin select raise(abort, 'Ein gebuchter Umsatz wird nicht gelöscht.'); end;
 create trigger posting_rule_target before insert on posting_rule
 when (select kind from ledger_account where id = new.account_id) not in ('income','expense')
 begin select raise(abort, 'Regeln buchen nur auf Ertrags- oder Aufwandskonten.'); end;
@@ -453,7 +469,9 @@ def _new_account_4(conn, name: str, kind: str, groups: dict) -> int:
     if number > hi:
         number = _next_free_number_4(conn, _OVERFLOW_START_4)
     group_id = groups[kind]
-    clean = _free_name_4(conn, name.strip()[:90] or "Kategorie", kind, group_id)
+    # erst den Basisnamen kürzen, dann den Zusatz " (2)" anhängen: höchstens 100 Zeichen
+    base = name.strip()[:90].rstrip() or "Kategorie"
+    clean = _free_name_4(conn, base, kind, group_id)
     return conn.execute("insert into ledger_account(number, name, kind, group_id)"
                         " values(?,?,?,?)", (number, clean, kind, group_id)).lastrowid
 
@@ -857,6 +875,8 @@ def connect(path, *, migrations=None, backup_dir=None, timeout: float = 5.0,
             on_open(conn)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        # Löschtrigger laufen auch beim Ersetzen (INSERT OR REPLACE): Schutz nicht umgehbar
+        conn.execute("PRAGMA recursive_triggers = ON")
         version = schema_version(conn)
         if version > target:
             raise _too_new(version, target)

@@ -1,5 +1,7 @@
 """Jahresauswertung (nur lesend). Beträge in Cent. Gruppen nach Gegenkonten (Journal)."""
 
+from collections import Counter
+
 from kassivo import ledger
 
 _INC = "coalesce(sum(case when t.amount_cents > 0 then t.amount_cents end), 0)"
@@ -30,11 +32,19 @@ def _by_category(conn, ys: str) -> list[dict]:
         "  where t.booking_date between ? and ?"
         f"   and {ledger.VALID} and b.id in (w.debit_account_id, w.credit_account_id)"
         "  group by t.id, counter)"
-        " select a.id, a.name, coalesce(sum(case when part.s > 0 then part.s end), 0) as inc,"
+        " select a.id, a.number, a.name, coalesce(sum(case when part.s > 0 then part.s end), 0) as inc,"
         "  coalesce(sum(case when part.s < 0 then -part.s end), 0) as exp"
         " from part join ledger_account a on a.id = part.counter group by a.id", span,
     ).fetchall()
-    groups = [{"name": r["name"], "income_cents": r["inc"], "expense_cents": r["exp"]}
+    # gleiche Namen (andere Gruppe) unterscheidbar: dann mit Nummer wie im Kontenplan
+    seen = Counter(r["name"].casefold() for r in rows)
+    def name(r):
+        if seen[r["name"].casefold()] == 1:
+            return r["name"]
+        if r["number"] is None:
+            return f"{r['name']} ({ledger.ref(None, r['id'])})"
+        return ledger.account_label(r)
+    groups = [{"name": name(r), "income_cents": r["inc"], "expense_cents": r["exp"]}
               for r in rows]
     inc, exp = conn.execute(
         f'select {_INC}, {_EXP} from "transaction" t'

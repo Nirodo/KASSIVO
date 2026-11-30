@@ -350,8 +350,9 @@ def _atomic(conn):
     try:
         yield
     except BaseException:
-        conn.execute("rollback to ledger_step")
-        conn.execute("release ledger_step")
+        if conn.in_transaction:  # sonst ist der Savepoint schon weg: Originalfehler zählt
+            conn.execute("rollback to ledger_step")
+            conn.execute("release ledger_step")
         raise
     conn.execute("release ledger_step")
 
@@ -740,4 +741,62 @@ def check(conn) -> list[str]:
                           " where p.booking_date between q.start_date and q.end_date)"
                           " order by p.id"):
         found.append(f"Buchung {r[0]}: liegt in keiner Periode.")
+    # Buchungen in einer abgeschlossenen Periode sind in Ordnung (vor dem Abschluss gebucht)
+    for a, b in conn.execute("select p.id, q.id from period p join period q on p.id < q.id"
+                             " and p.start_date <= q.end_date and p.end_date >= q.start_date"
+                             " order by p.id, q.id"):
+        found.append(f"Perioden {a} und {b}: überschneiden sich.")
+    found += _check_accounts(conn, label)
+    found += _check_rows_kinds(conn, postings, rows, label)
+    return found
+
+
+_ROLE_KINDS = {"bank_default": "asset", "fees": "income", "equity": "liability"}
+
+
+def _check_accounts(conn, label) -> list[str]:
+    """Rollen, Bank-Aktivkonten, Gruppen und Regelziele (Stammdaten des Kontenplans)."""
+    found = []
+    for role, kind in _ROLE_KINDS.items():
+        accounts = conn.execute("select id, kind, hidden from ledger_account where role = ?"
+                                " order by id", (role,)).fetchall()
+        if len(accounts) != 1:
+            found.append(f"Rolle {role}: fehlt." if not accounts else f"Rolle {role}: mehrfach.")
+        for a_id, a_kind, a_hidden in accounts:
+            if a_kind != kind:
+                found.append(f"Rolle {role}: {label[a_id]} hat die falsche Kontoart.")
+            if a_hidden:
+                found.append(f"Rolle {role}: {label[a_id]} ist ausgeblendet.")
+    for r in conn.execute("select id from ledger_account where bank_account_id is not null"
+                          " and (hidden <> 0 or kind <> 'asset') order by id"):
+        found.append(f"{label[r[0]]}: Aktivkonto eines Bankkontos ausgeblendet oder kein"
+                     " Aktivkonto.")
+    for r in conn.execute("select a.id from ledger_account a join account_group g"
+                          " on g.id = a.group_id where g.kind <> a.kind order by a.id"):
+        found.append(f"{label[r[0]]}: Kontogruppe gehört zu einer anderen Kontoart.")
+    for r in conn.execute("select u.id from posting_rule u left join ledger_account a"
+                          " on a.id = u.account_id where a.kind is null"
+                          " or a.kind not in ('income', 'expense') order by u.id"):
+        found.append(f"Regel {r[0]}: Zielkonto ist kein Ertrags- oder Aufwandskonto.")
+    return found
+
+
+def _check_rows_kinds(conn, postings, rows, label) -> list[str]:
+    """Eröffnungsbestände genau gegen das Vereinsvermögen, Kostenstellen nur an Zeilen mit
+    Ertrags- oder Aufwandskonto."""
+    found = []
+    kind = {r[0]: r[1] for r in conn.execute("select id, kind from ledger_account")}
+    equity = {r[0] for r in conn.execute("select id from ledger_account where role = 'equity'")}
+    for p in postings:
+        own = p["opening_account_id"]
+        if own is not None:
+            lines = rows.get(p["id"], [])
+            if own in equity or kind.get(own) not in ("asset", "liability")                     or len(lines) != 1 or len(equity) != 1                     or {lines[0][0], lines[0][1]} != {own, *equity}:
+                found.append(f"Buchung {p['id']}: Eröffnungsbestand bucht nicht genau"
+                             f" {label.get(own, ref(None, own))} gegen das Vereinsvermögen.")
+        for d, cr, _ct, cc in rows.get(p["id"], []):
+            if cc is not None and not {kind.get(d), kind.get(cr)} & {"income", "expense"}:
+                found.append(f"Buchung {p['id']}: Kostenstelle an einer Zeile ohne Ertrags-"
+                             " oder Aufwandskonto.")
+                break
     return found
