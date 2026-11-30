@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}{% if booked %}Buchung ändern{% else %}Verbuchen{% endif %}{% endblock %}
+{% block content %}
+{{ ui.help_link("zuordnung") }}
+<p><a href="{{ next_value }}">Zurück zur Liste</a></p>
+{{ ui.error_list(errors) }}
+<section>
+  <h2>Umsatz</h2>
+  <dl>
+    <dt>Datum</dt><dd>{{ tx["booking_date"] | de_date }}</dd>
+    <dt>Gegenpartei</dt><dd>{{ tx["cp_name"] or "—" }}{% if iban %} <span class="hint">{{ iban }}</span>{% endif %}</dd>
+    <dt>Zweck</dt><dd>{{ tx["purpose"] or "—" }}</dd>
+    <dt>Betrag</dt><dd>{{ tx["amount_cents"] | eur }} ({% if tx["amount_cents"] > 0 %}Eingang{% elif tx["amount_cents"] < 0 %}Ausgang{% else %}ohne Betrag{% endif %})</dd>
+    <dt>Status</dt><dd><span class="badge tx-{{ status_key }}">{{ status_text[status_key] }}</span>{% if check %} <span class="hint">{{ check }}</span>{% endif %}</dd>
+  </dl>
+</section>
+{% if tx["amount_cents"] == 0 %}
+<p>Umsätze über 0,00 € werden nicht verbucht.</p>
+{% elif lock %}
+<p class="alert" role="status"><strong>Nicht verbuchbar:</strong> {{ lock }}</p>
+{% else %}
+<section>
+  <h2>Wofür?</h2>
+  <form method="post" action="/transactions/{{ tx['id'] }}/book">
+    <input type="hidden" name="next" value="{{ next_value }}">
+    <p class="hint">Eine Zeile genügt: Betrag leer lassen, dann gilt der ganze Betrag. Zum Aufteilen mehrere Zeilen ausfüllen; die Beträge müssen zusammen {{ (tx["amount_cents"] | abs) | eur }} ergeben. Ein Minus steht für die Gegenrichtung (z. B. abgezogene Gebühr).</p>
+    <div class="table-wrap">
+    <table>
+      <caption>Aufteilung</caption>
+      <thead><tr><th>Wofür? (Konto)</th><th>Betrag</th><th>Kostenstelle (freiwillig)</th></tr></thead>
+      <tbody>
+      {% for r in rows %}{% set i = loop.index0 %}
+      <tr>
+        <td><label class="visually-hidden" for="account_{{ i }}">Wofür, Zeile {{ loop.index }}</label>
+          <select id="account_{{ i }}" name="account_{{ i }}">
+            <option value="">—</option>
+            {% for g in groups %}<optgroup label="{{ g.label }}">
+              {% for a in g["items"] %}<option value="{{ a.id }}"{% if r.account == a.id|string %} selected{% endif %}>{{ a.name }}</option>{% endfor %}
+            </optgroup>{% endfor %}
+          </select></td>
+        <td><label class="visually-hidden" for="amount_{{ i }}">Betrag, Zeile {{ loop.index }}</label>
+          <input id="amount_{{ i }}" name="amount_{{ i }}" value="{{ r.amount }}" maxlength="16" inputmode="decimal" placeholder="z. B. 17,00"></td>
+        <td><label class="visually-hidden" for="cc_{{ i }}">Kostenstelle, Zeile {{ loop.index }}</label>
+          <select id="cc_{{ i }}" name="cc_{{ i }}">
+            <option value="">keine</option>
+            {% for c in ccs %}<option value="{{ c.id }}"{% if r.cc == c.id|string %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+          </select></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% if not ccs %}<p class="hint">Noch keine Kostenstellen. <a href="/cost-centers">Kostenstellen anlegen</a></p>{% endif %}
+    {% if members %}
+    <input type="hidden" name="member_shown" value="1">
+    <div class="field"><label for="member_id">Mitglied (freiwillig, für das Beitragsraster)</label>
+      <select id="member_id" name="member_id">{{ ui.member_options(members, member_value) }}</select></div>
+    {% endif %}
+    <p><label class="check"><input type="checkbox" name="remember" value="on"{% if remember_on %} checked{% endif %}> Für diesen Absender merken</label>
+      <span class="hint">Gilt getrennt für Eingänge und Ausgänge; die letzte Entscheidung gilt. Beim Aufteilen merkt KASSIVO nur das Mitglied. Ansehen und ändern unter <a href="/zuordnungen">Gemerkte Zuordnungen</a>.</span></p>
+    <p class="actions">
+      <button type="submit" name="action" value="save">Speichern</button>
+      <button type="submit" name="action" value="next">Speichern und nächster</button>
+      <button type="submit" name="action" value="more" formnovalidate>Weitere Zeilen</button>
+    </p>
+  </form>
+</section>
+{% endif %}
+{% if can_unbook %}
+<section>
+  <h2>Buchung aufheben</h2>
+  <form method="post" action="/transactions/{{ tx['id'] }}/unbook" class="inline">
+    <input type="hidden" name="next" value="{{ next_value }}">
+    <button type="submit" class="danger">Buchung aufheben</button>
+    <span class="hint">KASSIVO löscht nichts: Die Buchung wird storniert, der Umsatz ist danach wieder neu.</span>
+  </form>
+</section>
+{% endif %}
+{% if history %}
+<details>
+  <summary>Buchungen zu diesem Umsatz ({{ history | length }}, auch stornierte)</summary>
+  <ul>
+    {% for p in history %}<li>Buchung {{ p.id }}, {{ p.kind }}: {% for r in p.rows %}{{ r.text }}{% if not loop.last %}; {% endif %}{% endfor %}</li>{% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% endblock %}

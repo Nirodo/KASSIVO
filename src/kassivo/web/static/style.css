@@ -169,6 +169,9 @@ button.danger:hover { background: var(--err-bg); filter: none; }
 .plan-name { font-weight: 600; }
 .plan-used { color: var(--muted); font-size: .875rem; }
 .badge { font-size: .75rem; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 999px; }
+.tx-neu { background: var(--panel); color: var(--fg); }
+.tx-pruefen { background: var(--warn-bg); color: var(--warn-fg); border-color: currentColor; }
+.tx-verbucht { background: var(--ok-bg); color: var(--ok-fg); border-color: currentColor; }
 .badge-strong { font-weight: 700; border-color: var(--accent); color: var(--accent); }
 .period-bar { margin: 0 0 .25rem; font-size: .875rem; color: var(--muted); }
 .plan-list li.is-hidden .plan-name { color: var(--muted); font-weight: 400; }

@@ -1,12 +1,13 @@
-"""Buchungen: Liste, Kategorie, Mitglied, Unklar-Liste, Verteilung."""
+"""Umsätze: Liste mit Status, Gegenkonto, Mitglied, Unklar-Liste, Verteilung."""
 import re
+import sqlite3
 from datetime import date
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from kassivo import dues, ledger, matching
+from kassivo import dues, ledger, matching, periods, verbuchen
 from kassivo.iban import normalize_iban
 from kassivo.ingest import mask_iban
 from kassivo.members import list_members
@@ -47,23 +48,9 @@ def _tx(conn, tx_id: int):
 
 
 def _cats(conn, kinds=("income", "expense")):
-    """Auswahl „Kategorie“ bis Schritt 3: sichtbare Ertrags- und Aufwandskonten."""
+    """Auswahl „Wofür?“: sichtbare Ertrags- und Aufwandskonten."""
     return [{"id": a["id"], "name": ledger.account_label(a)}
             for a in ledger.list_accounts(conn, visible_only=True, kinds=kinds)]
-
-
-def _hidden_counters(conn, rows, cats) -> dict[int, dict]:
-    """Gegenkonten der Zeilen, die nicht in der Auswahl stehen (ausgeblendet): als zusätzliche
-    Option, sonst zeigte die Auswahl ein falsches Konto."""
-    shown = {c["id"] for c in cats}
-    ids = sorted({r["counter_id"] for r in rows
-                  if r["counter_id"] is not None and r["counter_id"] not in shown})
-    if not ids:
-        return {}
-    marks = ",".join("?" * len(ids))
-    return {a["id"]: {"id": a["id"], "name": ledger.account_label(a) + " (ausgeblendet)"}
-            for a in conn.execute(f"select id, number, name from ledger_account"
-                                  f" where id in ({marks})", ids)}
 
 
 def _cp(row) -> dict:
@@ -108,6 +95,9 @@ def _remember_change(request, conn) -> dict | None:
 E_PERIOD = "Unbekannte Buchungsperiode im Filter."
 
 
+STATUSES = tuple(verbuchen.STATUS_TEXT)
+
+
 def _parse_filters(params) -> tuple[dict, str | None]:
     period = params.get("period", "").strip()
     # mit Periode ohne Jahr: nur die Periodengrenzen gelten
@@ -117,17 +107,20 @@ def _parse_filters(params) -> tuple[dict, str | None]:
     kind = params.get("kind", "").strip()
     page = params.get("page", "").strip() or "1"
     proposed = params.get("proposed", "").strip()
+    status = params.get("status", "").strip()
     f = {"year": year, "category": category, "q": q, "kind": kind, "proposed": proposed,
-         "period": period, "page": 1}
+         "period": period, "status": status, "page": 1}
     if year != "all" and not (re.fullmatch(r"[0-9]{4}", year)
                               and MIN_YEAR <= int(year) <= MAX_YEAR):
         return f, f"Jahr muss „all“ oder eine Zahl von {MIN_YEAR} bis {MAX_YEAR} sein."
     if period and parse_id(period) is None:
         return f, E_PERIOD
     if category not in ("", "none") and parse_id(category) is None:
-        return f, "Ungültige Kategorie im Filter."
+        return f, "Ungültiges Konto im Filter „Wofür“."
     if kind not in ("", "in", "out"):
         return f, "Art muss Einnahme, Ausgabe oder leer sein."
+    if status not in ("",) + STATUSES:
+        return f, "Status muss neu, pruefen, verbucht oder leer sein."
     if proposed not in ("", "1"):
         return f, "Filter für offene Vorschläge muss 1 oder leer sein."
     if len(q) > MAX_Q:
@@ -138,9 +131,12 @@ def _parse_filters(params) -> tuple[dict, str | None]:
     return f, None
 
 
-def _where(f: dict) -> tuple[str, list]:
+def _where(f: dict, with_status: bool = True) -> tuple[str, list]:
     """WHERE nur aus festen Fragmenten; Nutzerwerte stehen ausschließlich in params."""
     parts, params = [], []
+    if with_status and f.get("status"):
+        parts.append(f"{verbuchen.STATUS} = ?")
+        params.append(f["status"])
     if f["year"] != "all":
         parts.append("t.booking_date >= ? and t.booking_date < ?")
         params += [f"{int(f['year']):04d}-01-01", f"{int(f['year']) + 1:04d}-01-01"]
@@ -170,18 +166,55 @@ def _casefold_fn(conn) -> None:
                          deterministic=True)
 
 
-@router.get("/transactions")
-async def transactions(request: Request, conn=Depends(get_conn)):
-    f, err = _parse_filters(request.query_params)
+def resolve_filters(conn, params) -> tuple[dict, sqlite3.Row | None, str | None]:
+    """Filter der Umsatzliste mit Voreinstellung: ohne Jahr und Periode die aktive
+    Periode (#83). Auch für "Speichern und nächster" auf der Verbuchen-Seite."""
+    f, err = _parse_filters(params)
     if err:
-        return _error(request, err, back="/transactions")
+        return f, None, err
+    if not params.get("year", "").strip() and not f["period"]:
+        active = periods.get_active(conn, date.today())
+        if active is not None:
+            f["period"], f["year"] = str(active["id"]), "all"
     period_row = None
     if f["period"]:
-        period_row = conn.execute("select name, start_date, end_date from period where id = ?",
-                                  (int(f["period"]),)).fetchone()
+        period_row = conn.execute("select id, name, start_date, end_date from period"
+                                  " where id = ?", (int(f["period"]),)).fetchone()
         if period_row is None:
-            return _error(request, E_PERIOD, back="/transactions")
+            return f, None, E_PERIOD
         f["bounds"] = (period_row["start_date"], period_row["end_date"])
+    return f, period_row, None
+
+
+def _counter_text(conn, rows) -> dict[int, str]:
+    """Wofür je Umsatz: Kontoname, "aufgeteilt" oder nichts."""
+    ids = sorted({r["counter_id"] for r in rows if r["counter_id"] is not None})
+    names = {}
+    if ids:
+        marks = ",".join("?" * len(ids))
+        names = {a["id"]: ledger.account_label(a) for a in conn.execute(
+            f"select id, number, name from ledger_account where id in ({marks})", ids)}
+    out = {}
+    for r in rows:
+        if r["counter_id"] is not None:
+            out[r["id"]] = names.get(r["counter_id"], "")
+        elif r["booked"]:
+            out[r["id"]] = "aufgeteilt"
+    return out
+
+
+def list_url(f: dict, page: int = 1) -> str:
+    """Adresse der Liste mit ausdrücklichen Filtern (auch der Voreinstellung)."""
+    base = {k: f[k] for k in ("year", "category", "q", "kind", "proposed", "period", "status")
+            if f[k]}
+    return "/transactions?" + urlencode({**base, "page": page} if page > 1 else base)
+
+
+@router.get("/transactions")
+async def transactions(request: Request, conn=Depends(get_conn)):
+    f, period_row, err = resolve_filters(conn, request.query_params)
+    if err:
+        return _error(request, err, back="/transactions?year=all")
     _casefold_fn(conn)
     where, params = _where(f)
     count, income, expense = conn.execute(
@@ -190,33 +223,32 @@ async def transactions(request: Request, conn=Depends(get_conn)):
         f' from "transaction" t{where}', params).fetchone()
     rows = conn.execute(
         f"select t.*, m.name as member_name, {ledger.COUNTER} as counter_id,"
-        f' {ledger.BOOKED} as booked from "transaction" t'
+        f' {ledger.BOOKED} as booked, {verbuchen.STATUS} as status from "transaction" t'
         f" left join member m on m.id = t.member_id{where}"
         " order by t.booking_date desc, t.id desc limit ? offset ?",
         params + [PAGE_SIZE, (f["page"] - 1) * PAGE_SIZE]).fetchall()
-    base = {k: f[k] for k in ("year", "category", "q", "kind", "proposed", "period") if f[k]}
-
-    def page_url(p: int) -> str:
-        return "/transactions?" + urlencode({**base, "page": p})
-
+    where_all, params_all = _where(f, with_status=False)
+    by_status = dict(conn.execute(
+        f'select {verbuchen.STATUS} as s, count(*) from "transaction" t{where_all} group by s',
+        params_all).fetchall())
+    status_links = [{"key": k, "text": verbuchen.STATUS_TEXT[k], "n": by_status.get(k, 0),
+                     "url": list_url({**f, "status": k}), "current": f["status"] == k}
+                    for k in STATUSES]
     pages = max(1, -(-count // PAGE_SIZE))
-    # Hinweis-Parameter nicht in Rücksprung-Links übernehmen (sonst erscheint er erneut)
-    query = request.url.query
-    if "note" in request.query_params:
-        query = urlencode([(k, v) for k, v in request.query_params.multi_items()
-                           if k not in ("note", "n", "a", "r", "o", "tx", "prev")])
-    here = request.url.path + (f"?{query}" if query else "")
     reasons = ({r["id"]: dues.review_reason(conn, r["id"]) for r in rows}
                if f["proposed"] == "1" else {})
-    cats = _cats(conn)
+    checks = {r["id"]: verbuchen.reason(conn, r) for r in rows
+              if r["status"] == verbuchen.CHECK}
     return render(
-        request, "transactions.html", f=f, period=period_row, rows=[_cp(r) for r in rows], count=count,
-        income=income, expense=expense, cats=cats, hidden=_hidden_counters(conn, rows, cats),
-        members=list_members(conn),
+        request, "transactions.html", f=f, period=period_row, rows=[_cp(r) for r in rows],
+        count=count, income=income, expense=expense, cats=_cats(conn),
+        counters=_counter_text(conn, rows), status_text=verbuchen.STATUS_TEXT,
+        status_links=status_links, all_status_url=list_url({**f, "status": ""}),
+        checks=checks, periods=periods.list_periods(conn), members=list_members(conn),
         reasons=reasons, remember_change=_remember_change(request, conn),
-        next_url=safe_next(here), pages=pages,
-        prev_url=page_url(f["page"] - 1) if f["page"] > 1 else None,
-        next_page_url=page_url(f["page"] + 1) if f["page"] < pages else None,
+        next_url=safe_next(list_url(f, f["page"])), pages=pages,
+        prev_url=list_url(f, f["page"] - 1) if f["page"] > 1 else None,
+        next_page_url=list_url(f, f["page"] + 1) if f["page"] < pages else None,
     )
 
 
@@ -224,8 +256,7 @@ async def transactions(request: Request, conn=Depends(get_conn)):
 async def unmatched(request: Request, conn=Depends(get_conn)):
     return render(request, "unmatched.html", rows=[_cp(r) for r in matching.unmatched(conn)],
                   members=list_members(conn), next_url="/unmatched",
-                  remember_change=_remember_change(request, conn),
-                  cats=_cats(conn, ("income",)))
+                  remember_change=_remember_change(request, conn))
 
 
 @router.post("/unmatched/auto")
@@ -235,13 +266,13 @@ async def unmatched_auto(conn=Depends(get_conn)):
     return _see_other(with_note("/unmatched", "auto", n))
 
 
-# --- Kategorie und Mitglied ----------------------------------------------------
+# --- Gegenkonto (Schnellweg ohne Seite) und Mitglied ----------------------------
 
 @router.post("/transactions/{tx_id:int}/category")
 async def set_category(request: Request, tx_id: int, category_id: str = Form(""),
                        next: str = Form(""), conn=Depends(get_conn)):
-    """Kategorie = Gegenkonto (bis Schritt 3). Bucht ins Journal; gleiche Auswahl noch einmal
-    schreibt nichts, leer storniert die gültige Buchung."""
+    """Ein Gegenkonto für den ganzen Umsatz (Adresse bleibt für Lesezeichen und Tests).
+    Bucht ins Journal; gleiche Auswahl noch einmal schreibt nichts, leer storniert."""
     _tx(conn, tx_id)
     account = None
     if category_id.strip():
@@ -249,7 +280,7 @@ async def set_category(request: Request, tx_id: int, category_id: str = Form("")
         row = None if account is None else conn.execute(
             "select kind from ledger_account where id=?", (account,)).fetchone()
         if row is None or row["kind"] not in ("income", "expense"):
-            return _error(request, "Unbekannte Kategorie. Bitte ein Ertrags- oder "
+            return _error(request, "Unbekanntes Konto. Bitte ein Ertrags- oder "
                           "Aufwandskonto wählen.", back=safe_next(next))
     try:
         ledger.set_counter_account(conn, tx_id, account, source="manual")
