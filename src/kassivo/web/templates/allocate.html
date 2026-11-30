@@ -4,6 +4,7 @@
 {% block content %}
 {{ ui.help_link("verteilung") }}
 {{ ui.error_list(errors) }}
+{% if restart %}<p class="notice">Dieser Umsatz liegt vor dem Neustart ({{ restart }}). Verteilen lässt er sich nur auf Monate vor {{ restart }}. Was er für spätere Monate bezahlt hat, gilt schon als „Vor dem Neustart bezahlt“.</p>{% endif %}
 <section>
   <h2>Buchung</h2>
   <dl>

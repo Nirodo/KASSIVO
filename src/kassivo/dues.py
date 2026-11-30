@@ -96,7 +96,29 @@ def check_start_is_set(conn) -> bool:
 def _check_after_restart(conn, month: str) -> None:
     restart = get_setting(conn, RESTART_KEY)
     if restart and month < restart:
-        raise ValueError(f"Der Prüfungsstart kann nicht vor dem Neustart ({restart}) liegen.")
+        raise ValueError(
+            f"Der Prüfungsstart kann nicht vor dem Neustart ({restart}) liegen. Wer den Stand "
+            "vor dem Neustart braucht, spielt die Sicherheitskopie vom Neustart unter Backup "
+            "mit „Wiederherstellen“ ein.")
+
+
+def restart_block(conn, booking_date: str) -> str | None:
+    """Neustart-Monat, wenn der Umsatz davor gebucht ist, sonst None (#67).
+
+    Solch ein Umsatz steckt im Eröffnungsbestand; was er für Monate ab dem Neustart
+    bezahlt hat, steht schon in dues_carryover. Er darf deshalb nur auf Monate davor
+    verteilt werden, sonst zählte die Vorauszahlung doppelt."""
+    restart = get_setting(conn, RESTART_KEY)
+    return restart if restart and booking_date[:7] < restart else None
+
+
+def _check_restart(conn, booking_date: str, months) -> None:
+    restart = restart_block(conn, booking_date)
+    if restart and any(m >= restart for m in months):
+        raise ValueError(
+            f"Dieser Umsatz liegt vor dem Neustart ({restart}) und lässt sich nur auf Monate "
+            f"davor verteilen. Was er für Monate ab {restart} bezahlt hat, gilt schon als "
+            "„Vor dem Neustart bezahlt“.")
 
 
 def set_check_start(conn, month: str) -> None:
@@ -368,6 +390,7 @@ def _has_manual(conn, tx_id: int) -> bool:
 
 
 def _insert(conn, tx, allocs, status: str, source: str) -> list[int]:
+    _check_restart(conn, tx["booking_date"], [m for m, _ in allocs])
     ids = []
     for m, c in allocs:
         ids.append(conn.execute(
@@ -932,6 +955,7 @@ def confirm_allocations(conn, tx_id: int, allocs: list[tuple[str, int]]) -> None
         months.add(month)
     if sum(c for _, c in allocs) != tx["amount_cents"]:
         raise ValueError("Summe der Verteilung entspricht nicht dem Buchungsbetrag")
+    _check_restart(conn, tx["booking_date"], months)
     try:
         conn.execute("delete from allocation where tx_id=?", (tx_id,))
         conn.executemany(

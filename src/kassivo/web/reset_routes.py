@@ -23,7 +23,7 @@ import unicodedata
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 
-from kassivo import db, restore
+from kassivo import db, dues, restore
 from kassivo.backup import NAME_RE, list_backups
 from kassivo.restore import RestoreError
 from kassivo.settings import backup_dir
@@ -56,11 +56,18 @@ def _counts(conn) -> list[tuple[str, int, bool]]:
             for label, table, keep in COUNTS]
 
 
+def _opening_day(conn) -> str | None:
+    """Erster Tag des Neustart-Monats als TT.MM.JJJJ (Datum für den Eröffnungsbestand)."""
+    month = db.get_setting(conn, dues.RESTART_KEY)
+    return f"01.{month[5:7]}.{month[:4]}" if month and dues._valid_month(month) else None
+
+
 def _page(request, conn, status=200, error=None, values=None):
     backups = list_backups(_backup_dir(request))
     done = request.query_params.get("done") == "1"
+    keep = done and request.query_params.get("mode") == "buchungen"
     return render(request, "settings_reset.html", status, error=error, done=done,
-                  done_keep=done and request.query_params.get("mode") == "buchungen",
+                  done_keep=keep, opening_day=_opening_day(conn) if keep else None,
                   carried=_carried(request.query_params.get("carried", "")) if done else None,
                   safety=_valid_name(request, request.query_params.get("safety", "")) if done
                   else None,

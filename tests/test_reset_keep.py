@@ -624,3 +624,87 @@ def test_success_names_carried_months(prepaid):
     assert r.status_code == 303 and "carried=4" in r.headers["location"]
     t = client.get(r.headers["location"]).text
     assert "4 Mitgliedsmonate" in t
+
+
+# --- Letzte Fixrunde: Verteilung alter Umsätze (N-1), Texte (N-2, N-3, N-7) ---
+
+def _restart_and_reimport(prepaid):
+    p, f, erika, _ = prepaid
+    restore.reset_keep_master(p, *_dirs(p), "2027-01")
+    c = connect(p)
+    ingest.import_and_assign(c, f)
+    dec = c.execute('select id from "transaction" where booking_date = ?',
+                    ("2026-12-20",)).fetchone()[0]
+    return c, dec, erika
+
+
+def test_old_tx_cannot_be_allocated_into_restart_months(prepaid):
+    c, dec, erika = _restart_and_reimport(prepaid)
+    try:
+        with pytest.raises(ValueError, match="Neustart"):
+            dues.confirm_allocations(c, dec, [("2027-02", 1700), ("2027-03", 1700),
+                                              ("2027-04", 1700)])
+        with pytest.raises(ValueError, match="Neustart"):  # auch nur ein Monat ab Neustart
+            dues.confirm_allocations(c, dec, [("2026-12", 3400), ("2027-04", 1700)])
+        assert c.execute("select count(*) from allocation where tx_id = ?", (dec,)
+                         ).fetchone()[0] == 0
+        assert dues.month_status(c, erika, "2027-04", TODAY).paid == 1700  # nur Januar-Umsatz
+        # Rückstände vor dem Neustart dürfen weiter von Hand verteilt werden
+        dues.confirm_allocations(c, dec, [("2026-11", 1700), ("2026-12", 3400)])
+        assert c.execute("select count(*) from allocation where tx_id = ?", (dec,)
+                         ).fetchone()[0] == 2
+    finally:
+        c.close()
+
+
+def test_other_write_paths_never_allocate_old_tx_after_restart(prepaid):
+    c, dec, erika = _restart_and_reimport(prepaid)
+    try:
+        dues.propose_allocations(c, dec, auto=False)
+        dues.redistribute_all(c)
+        dues.auto_distribute_pending(c)
+        assert dues.clear_allocations(c, dec) == 0
+        assert c.execute("select count(*) from allocation where tx_id = ? and month >= ?",
+                         (dec, "2027-01")).fetchone()[0] == 0
+        with pytest.raises(ValueError, match="Neustart"):  # zentraler Schutz beim Schreiben
+            dues._insert(c, c.execute('select * from "transaction" where id = ?', (dec,)
+                                      ).fetchone(), [("2027-05", 100)], "proposed", "auto")
+    finally:
+        c.close()
+
+
+def test_allocate_page_names_reason_without_500(prepaid):
+    c, dec, _ = _restart_and_reimport(prepaid)
+    c.close()
+    p = prepaid[0]
+    client = make_client(p)
+    page = client.get(f"/transactions/{dec}/allocate")
+    assert page.status_code == 200 and "vor dem Neustart" in page.text
+    r = client.post(f"/transactions/{dec}/allocate",
+                    data={"month_0": "2027-02", "amount_0": "51,00"})
+    assert r.status_code == 422 and "Neustart" in r.text
+
+
+def test_restart_lock_message_names_way_out(prepaid):
+    p = prepaid[0]
+    restore.reset_keep_master(p, *_dirs(p), "2027-01")
+    c = connect(p)
+    try:
+        with pytest.raises(ValueError, match="Backup"):
+            dues.set_check_start(c, "2026-06")
+    finally:
+        c.close()
+
+
+def test_success_page_explains_opening_balance(prepaid):
+    p = prepaid[0]
+    client = make_client(p)
+    r = _post(client, mode="buchungen", check_start="2027-01")
+    t = client.get(r.headers["location"]).text
+    assert "Eröffnungsbestand" in t and "01.01.2027" in t and "/balances" in t
+    assert "zu Beginn" in t
+
+
+def test_page_no_longer_says_all_periods_open(web):
+    _, client = web
+    assert "alle wieder offen" not in client.get("/settings/reset").text

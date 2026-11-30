@@ -3,14 +3,14 @@
 {% block title %}Datenbank löschen und neu anfangen{% endblock %}
 {% block content %}
 {{ help_link("backup") }}
-{% if done %}<p class="notice" role="status"><strong>{% if done_keep %}Die Buchungen wurden gelöscht, die Stammdaten sind geblieben.{% if carried is not none %} {{ carried }} Mitgliedsmonate mit Vorauszahlungen gelten weiter als bezahlt („Vor dem Neustart bezahlt“).{% endif %}{% else %}Die Datenbank wurde gelöscht und neu angelegt.{% endif %}</strong>
+{% if done %}<p class="notice" role="status"><strong>{% if done_keep %}Die Buchungen wurden gelöscht, die Stammdaten sind geblieben.{% if carried is not none %} {{ carried }} Mitgliedsmonate mit Vorauszahlungen gelten weiter als bezahlt („Vor dem Neustart bezahlt“).{% endif %}{% if opening_day %} Tragen Sie jetzt unter <a href="/balances">Kontostände</a> je Konto den Eröffnungsbestand mit Datum {{ opening_day }} ein: den Kontostand zu Beginn dieses Tages (Saldo am Ende des Vortags laut Kontoauszug).{% endif %}{% else %}Die Datenbank wurde gelöscht und neu angelegt.{% endif %}</strong>
 {% if safety %}Sicherheitskopie des bisherigen Stands: {{ safety }}. Zurückholen: unter <a href="/backup">Backup</a> in der Liste „Vorhandene Sicherungen“ bei dieser Datei „Wiederherstellen“ wählen.{% endif %}</p>{% endif %}
 {% if error %}<p class="alert" role="alert"><strong>Fehler:</strong> {{ error }}</p>{% endif %}
 <section>
   <h2>Gefahrenbereich</h2>
   <p class="alert"><strong>Achtung:</strong> Gelöschtes lässt sich nur über die Sicherheitskopie zurückholen.</p>
   <ul>
-    <li><strong>Nur Buchungen löschen:</strong> Umsätze, Buchungen (auch Eröffnungsbestände), Verteilungen und Importe werden gelöscht. Es bleiben Mitglieder mit Mitgliedsart, Beiträgen und Verlauf, Bankkonten, Konten, Kontogruppen, Kostenstellen, gemerkte Absender, Buchungsregeln, Buchungsperioden (alle wieder offen) und Einstellungen. Geeignet für einen Neustart mit Eröffnungsbestand.
+    <li><strong>Nur Buchungen löschen:</strong> Umsätze, Buchungen (auch Eröffnungsbestände), Verteilungen und Importe werden gelöscht. Es bleiben Mitglieder mit Mitgliedsart, Beiträgen und Verlauf, Bankkonten, Konten, Kontogruppen, Kostenstellen, gemerkte Absender, Buchungsregeln, Buchungsperioden und Einstellungen. Geeignet für einen Neustart mit Eröffnungsbestand.
       <ul>
         <li>Buchungsperioden, die vor dem Monat „Beiträge zählen ab“ enden, werden abgeschlossen; für diesen Monat entsteht bei Bedarf eine offene Periode. Umsätze davor werden bei einem erneuten Import nicht verbucht, der Unterschied zum Kontostand bleibt sichtbar.</li>
         <li>Vorauszahlungen aus Umsätzen vor diesem Monat für Monate ab diesem Monat gelten weiter als bezahlt („Vor dem Neustart bezahlt“). Die Anzahl steht nach dem Löschen hier.</li>
