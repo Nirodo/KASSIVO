@@ -202,7 +202,8 @@ def active_period(request: Request) -> str | None:
     if path is None or str(path) == ":memory:":
         return None
     try:
-        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True,
+                               timeout=0.2)
     except sqlite3.Error:
         return None
     try:

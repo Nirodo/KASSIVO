@@ -332,10 +332,51 @@ def test_hide_income_with_balance_allowed(ledger_conn):
     ledger.set_account_hidden(c, acc(c, 3100), True)  # Ertrag: Stand gehört zur Periode
 
 
-def test_check_finds_hidden_money_account_with_balance(ledger_conn):
+def _hidden(c, account_id):
+    return c.execute("select hidden from ledger_account where id = ?", (account_id,)).fetchone()[0]
+
+
+def test_hidden_money_account_with_balance_does_not_block_restore(ledger_conn):
+    # check() sperrt das Einspielen: ein sichtbarer Anzeigefehler darf kein Backup wertlos machen
     c = ledger_conn
     cash = acc(c, 1000)
     ledger.set_opening(c, cash, 700, "2026-01-01")
+    c.execute("update ledger_account set hidden=1 where id=?", (cash,))
     assert ledger.check(c) == []
-    c.execute("update ledger_account set hidden=1 where id=?", (cash,))  # Altbestand
-    assert ledger.check(c) == ["Konto 1000: ausgeblendet, aber der Stand ist nicht 0,00 €."]
+
+
+@pytest.mark.parametrize("kind", ["liability", "asset"])
+def test_rebooking_onto_hidden_money_account_makes_it_visible_again(ledger_conn, kind):
+    c = ledger_conn
+    loan = ledger.create_account(c, "Darlehen", kind)
+    got, paid = bank_tx(c, 5000), bank_tx(c, -5000)
+    ledger.book_tx(c, got, [Part(loan, 5000)], source="manual")
+    ledger.book_tx(c, paid, [Part(loan, -5000)], source="manual")
+    ledger.set_account_hidden(c, loan, True)  # Stand 0
+    ledger.book_tx(c, paid, [Part(acc(c, 4900), -5000)], source="manual")
+    assert ledger.balance(c, loan) != 0
+    assert _hidden(c, loan) == 0
+    assert ledger.check(c) == []
+
+
+def test_unbooking_from_hidden_money_account_makes_it_visible_again(ledger_conn):
+    c = ledger_conn
+    loan = ledger.create_account(c, "Darlehen", "liability")
+    got, paid = bank_tx(c, 5000), bank_tx(c, -5000)
+    ledger.book_tx(c, got, [Part(loan, 5000)], source="manual")
+    ledger.book_tx(c, paid, [Part(loan, -5000)], source="manual")
+    ledger.set_account_hidden(c, loan, True)
+    ledger.unbook_tx(c, paid, source="manual")
+    assert _hidden(c, loan) == 0
+
+
+def test_hidden_money_account_stays_hidden_while_balance_stays_zero(ledger_conn):
+    c = ledger_conn
+    loan = ledger.create_account(c, "Darlehen", "liability")
+    got, paid = bank_tx(c, 5000), bank_tx(c, -5000)
+    ledger.book_tx(c, got, [Part(loan, 5000)], source="manual")
+    ledger.book_tx(c, paid, [Part(loan, -5000)], source="manual")
+    ledger.set_account_hidden(c, loan, True)
+    ledger.book_tx(c, paid, [Part(loan, -5000)], source="manual")  # unverändert
+    assert _hidden(c, loan) == 1
+

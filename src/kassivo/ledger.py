@@ -421,7 +421,18 @@ def _insert(conn, day: str, rows, *, source: str, tx_id=None, opening_account_id
                     " cents, cost_center_id) values(?,?,?,?,?)", (pid, debit, credit, cents, cc))
         except sqlite3.IntegrityError as exc:
             raise _db_error(exc) from None
+        _show_money_accounts(conn, {a for debit, credit, _c, _cc in rows for a in (debit, credit)})
     return pid
+
+
+def _show_money_accounts(conn, account_ids) -> None:
+    """Blendet ausgeblendete Aktiv- und Passivkonten wieder ein, die durch die Buchung einen
+    Stand bekommen (Storno oder Umbuchen): ihr Geld darf in den Kontoständen nicht fehlen."""
+    for account_id in sorted(account_ids):
+        row = conn.execute("select kind, hidden from ledger_account where id = ?",
+                           (account_id,)).fetchone()
+        if row and row["hidden"] and row["kind"] in ("asset", "liability")                 and balance(conn, account_id):
+            conn.execute("update ledger_account set hidden = 0 where id = ?", (account_id,))
 
 
 def _check_source(source: str) -> None:
@@ -780,10 +791,6 @@ def _check_accounts(conn, label) -> list[str]:
                           " and (hidden <> 0 or kind <> 'asset') order by id"):
         found.append(f"{label[r[0]]}: Aktivkonto eines Bankkontos ausgeblendet oder kein"
                      " Aktivkonto.")
-    for r in conn.execute("select id from ledger_account where hidden <> 0"
-                          " and kind in ('asset', 'liability') order by id").fetchall():
-        if balance(conn, r[0]):
-            found.append(f"{label[r[0]]}: ausgeblendet, aber der Stand ist nicht 0,00 €.")
     for r in conn.execute("select a.id from ledger_account a join account_group g"
                           " on g.id = a.group_id where g.kind <> a.kind order by a.id"):
         found.append(f"{label[r[0]]}: Kontogruppe gehört zu einer anderen Kontoart.")
@@ -804,7 +811,9 @@ def _check_rows_kinds(conn, postings, rows, label) -> list[str]:
         own = p["opening_account_id"]
         if own is not None:
             lines = rows.get(p["id"], [])
-            if own in equity or kind.get(own) not in ("asset", "liability")                     or len(lines) != 1 or len(equity) != 1                     or {lines[0][0], lines[0][1]} != {own, *equity}:
+            if (own in equity or kind.get(own) not in ("asset", "liability")
+                    or len(lines) != 1 or len(equity) != 1
+                    or {lines[0][0], lines[0][1]} != {own, *equity}):
                 found.append(f"Buchung {p['id']}: Eröffnungsbestand bucht nicht genau"
                              f" {label.get(own, ref(None, own))} gegen das Vereinsvermögen.")
         for d, cr, _ct, cc in rows.get(p["id"], []):
