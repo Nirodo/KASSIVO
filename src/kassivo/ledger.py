@@ -557,9 +557,12 @@ def book_tx(conn, tx_id: int, parts: list[Part], *, source: str) -> int:
             return current  # schon genau so gebucht (auch auf inzwischen ausgeblendetem Konto)
         _check_rows(conn, rows)
         periods.ensure_period(conn, tx["booking_date"])
+        before = fee_cents(conn, tx_id)
         if current is not None:
             reverse(conn, current, source=source)
-        return post(conn, tx["booking_date"], rows, source=source, tx_id=tx_id)
+        pid = post(conn, tx["booking_date"], rows, source=source, tx_id=tx_id)
+        _fee_share_changed(conn, tx_id, before)
+        return pid
 
 
 def set_counter_account(conn, tx_id: int, account_id: int | None, *,
@@ -577,8 +580,31 @@ def unbook_tx(conn, tx_id: int, *, source: str) -> bool:
     current = valid_posting_id(conn, tx_id)
     if current is None:
         return False
-    reverse(conn, current, source=source)
+    with _atomic(conn):
+        before = fee_cents(conn, tx_id)
+        reverse(conn, current, source=source)
+        _fee_share_changed(conn, tx_id, before)
     return True
+
+
+def fee_cents(conn, tx_id: int) -> int:
+    """Beitragsfähiger Betrag eines Umsatzes (#83, I1): mit gültiger Buchung der Netto-Anteil
+    auf dem Konto mit Rolle fees (nie unter 0), ohne Buchung der ganze Betrag."""
+    row = conn.execute(f'select {FEE_CENTS} from "transaction" t where t.id = ?',
+                       (tx_id,)).fetchone()
+    return row[0] if row else 0
+
+
+def _fee_share_changed(conn, tx_id: int, before: int) -> None:
+    """Hat sich der Beitragsanteil geändert, folgen die Verteilungen (dues.fee_share_changed).
+    Import erst hier: dues importiert ledger."""
+    from kassivo import dues
+    try:
+        dues.fee_share_changed(conn, tx_id, before, fee_cents(conn, tx_id))
+    except LedgerError:
+        raise
+    except ValueError as e:  # deutsche Meldung ohne Personendaten; _atomic rollt zurück
+        raise LedgerError(str(e)) from None
 
 
 def book_fees_if_unbooked(conn, tx_id: int) -> bool:
@@ -672,6 +698,13 @@ COUNTER = (f"(select case when count(distinct {_OTHER_SIDE}) = 1 then max({_OTHE
 ON_ACCOUNT = ("exists (select 1 from posting p_ join posting_row w_ on w_.posting_id = p_.id"
               f" where p_.tx_id = t.id and {_VALID_P}"
               " and ? in (w_.debit_account_id, w_.credit_account_id))")
+# Beitragsfähiger Betrag (#83, I1): Netto-Anteil der gültigen Buchung auf "Beiträge"
+FEE_CENTS = (f"(case when {BOOKED} then max(0, coalesce((select sum(case when"
+             " w_.credit_account_id = f_.id then w_.cents else -w_.cents end)"
+             " from posting p_ join posting_row w_ on w_.posting_id = p_.id"
+             " join ledger_account f_ on f_.role = 'fees'"
+             " and f_.id in (w_.debit_account_id, w_.credit_account_id)"
+             f" where p_.tx_id = t.id and {_VALID_P}), 0)) else t.amount_cents end)")
 ON_FEES = ("exists (select 1 from posting p_ join posting_row w_ on w_.posting_id = p_.id"
            " join ledger_account f_ on f_.role = 'fees'"
            " and f_.id in (w_.debit_account_id, w_.credit_account_id)"

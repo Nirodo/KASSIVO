@@ -376,8 +376,9 @@ def _alloc_page(request, conn, tx, member, status=200, rows=None, errors=None, n
             total += parse_cents(r["amount"])
         except ValueError:
             pass
+    fee = ledger.fee_cents(conn, tx["id"])  # nur der Anteil auf "Beiträge" zählt (#83)
     return render(request, "allocate.html", status, tx=tx, member=member, rows=rows,
-                  stored=stored, total=total, diff=tx["amount_cents"] - total,
+                  stored=stored, total=total, diff=fee - total, fee=fee,
                   errors=errors or [], next_value=safe_next(nxt), cp=_cp(tx),
                   restart=dues.restart_block(conn, tx["booking_date"]))
 
