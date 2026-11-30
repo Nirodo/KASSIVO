@@ -38,7 +38,10 @@ def _fill(path):
     group = ledger.create_group(c, "expense", "Sport")
     halle = ledger.create_account(c, "Hallenmiete", "expense", number=4200, group_id=group)
     ledger.set_account_hidden(c, halle, True)
-    ledger.create_cost_center(c, "Jugend")
+    jugend = ledger.create_cost_center(c, "Jugend")
+    c.execute("insert into remembered_booking(direction, key_kind, key, label, account_id,"
+              " cost_center_id) values('out', 'name', 'hallenwart', 'Hallenwart', ?, ?)",
+              (halle, jugend))
     c.execute("insert into posting_rule(account_id, field, contains) values(?, 'purpose', 'Halle')",
               (halle,))
     periods.ensure_period(c, "2025-06-01")

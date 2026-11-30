@@ -681,9 +681,33 @@ def _migrate_to_5(conn: sqlite3.Connection) -> None:
         " primary key(member_id, month))")
 
 
+def _migrate_to_6(conn: sqlite3.Connection) -> None:
+    """Schema 6 (#83): gemerktes Gegenkonto und Kostenstelle je Absender und Richtung.
+
+    Schlüssel ist die IBAN der Gegenseite, ohne IBAN der Name (normalisiert, casefold);
+    label hält bei Namen die Anzeige. Die letzte Entscheidung gilt (eindeutig je Richtung,
+    Art und Schlüssel). Mitglieder bleiben in member_iban, das unverändert bleibt.
+    Löschen eines Kontos löscht sein Gemerktes, Löschen einer Kostenstelle leert sie.
+    Verworfen: member_iban in diese Tabelle überführen (Umbau der Mitgliedszuordnung ohne
+    Nutzen für das Verbuchen)."""
+    conn.execute(
+        "create table remembered_booking("
+        " id integer primary key,"
+        " direction text not null check(direction in ('in','out')),"
+        " key_kind text not null check(key_kind in ('iban','name')),"
+        " key text not null check(length(key) between 1 and 200),"
+        " label text check(label is null or length(label) <= 200),"
+        " account_id integer not null references ledger_account(id) on delete cascade,"
+        " cost_center_id integer references cost_center(id) on delete set null,"
+        " unique(direction, key_kind, key))")
+    conn.execute("create index remembered_booking_account on remembered_booking(account_id)")
+    conn.execute("create index remembered_booking_cc on remembered_booking(cost_center_id)")
+
+
 BASELINE_VERSION = 1
-SCHEMA_VERSION = 5
-MIGRATIONS: dict = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5}
+SCHEMA_VERSION = 6
+MIGRATIONS: dict = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5,
+                    6: _migrate_to_6}
 
 
 class DatabaseOpenError(RuntimeError):

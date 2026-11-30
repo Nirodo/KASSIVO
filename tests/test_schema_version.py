@@ -91,7 +91,8 @@ def _dump(path):
 
 # Kategorien überführt Migration 4 in Konten und Buchungen; das prüft test_migration_4.
 _NOT_COMPARED = {"category", "category_rule", "account_group", "ledger_account", "cost_center",
-                 "period", "posting", "posting_row", "posting_rule", "dues_carryover"}
+                 "period", "posting", "posting_row", "posting_rule", "dues_carryover",
+                 "remembered_booking"}
 
 
 def _rows(path):
@@ -292,7 +293,7 @@ def test_legacy_db_stamped_then_migrated_with_backup(tmp_path):
     assert _raw_version(p) == 0
     before = _rows(p)
     connect(p).close()
-    assert _raw_version(p) == SCHEMA_VERSION == 5
+    assert _raw_version(p) == SCHEMA_VERSION == 6
     assert _rows(p) == _as_current(before)
     names = _backups(p)
     assert len(names) == 1
@@ -300,7 +301,7 @@ def test_legacy_db_stamped_then_migrated_with_backup(tmp_path):
     assert _raw_version(bk) == 1 and _rows(bk) == before
     after = _dump(p)
     connect(p).close()
-    assert _dump(p) == after and _raw_version(p) == 5
+    assert _dump(p) == after and _raw_version(p) == 6
     assert len(_backups(p)) == 1
 
 
@@ -764,12 +765,12 @@ def test_migration_2_adds_source_with_data(tmp_path):
 
 
 def test_migrations_registered():
-    assert SCHEMA_VERSION == 5 and set(MIGRATIONS) == {2, 3, 4, 5}
+    assert SCHEMA_VERSION == 6 and set(MIGRATIONS) == {2, 3, 4, 5, 6}
 
 
 def test_fresh_db_schema_4(tmp_path):
     c = connect(tmp_path / "k.db")
-    assert schema_version(c) == 5
+    assert schema_version(c) == SCHEMA_VERSION
     tables = set(_tables(c))
     assert {"ledger_account", "posting", "posting_row", "posting_rule", "period"} <= tables
     assert not {"category", "category_rule"} & tables
@@ -1033,7 +1034,7 @@ def test_migration_5_adds_empty_carryover_and_keeps_data(tmp_path):
     before = _rows(p)
     c = connect(p, backup_dir=tmp_path / "alt")
     try:
-        assert schema_version(c) == 5
+        assert schema_version(c) == SCHEMA_VERSION
         assert c.execute("select count(*) from dues_carryover").fetchone()[0] == 0
         c.execute("insert into dues_carryover(member_id, month, cents) values(1, '2027-01', 1700)")
         for bad in ((1, '2027-02', 0), (1, '2027-03', -5), (1, '2027-04', 1.5), (99, '2027-01', 1),
